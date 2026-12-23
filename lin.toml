@@ -1,8 +1,8 @@
 [package]
 name = "input"
-version = "0.1.0"
+version = "0.1.1"
 entry = "src"
-lin = ">=0.20.0"
+lin = ">=0.21.0"
 description = "Pure-Lin zero-dependency deterministic input action-mapping state machine with edge lifecycles, deadzone normalization, mouse, multi-touch, and gamepad state."
 description_zh = "纯 Lin 零依赖确定性输入动作映射状态机，提供按键边沿生命周期、摇杆死区归一化、鼠标滚轮、多点触摸与手柄状态跟踪。"
 license = "Apache-2.0"
