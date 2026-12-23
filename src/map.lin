@@ -1,0 +1,170 @@
+//! Renderer-agnostic input events and declarative `InputMap` action bindings.
+
+const PAD_KEY_STRIDE: I64 = 4294967296
+
+/// Renderer-agnostic input event stream.
+///
+/// Cross-wave contract: variants and payload types are consumed verbatim by `replay`.
+pub enum InputEvent {
+	KeyDown(I32)
+	KeyUp(I32)
+	MouseMove(F64, F64)
+	MouseDown(I32)
+	MouseUp(I32)
+	MouseWheel(F64, F64)
+	TouchStart(I64, F64, F64)
+	TouchMove(I64, F64, F64)
+	TouchEnd(I64)
+	PadButtonDown(I32, I32)
+	PadButtonUp(I32, I32)
+	PadAxis(I32, I32, F64)
+}
+
+struct KeyBinding {
+	actionId: I64
+	key: I32
+}
+
+struct PadBinding {
+	actionId: I64
+	pad: I32
+	button: I32
+}
+
+fun ValidateActionName(action: String) -> ?InputErrorKind {
+	let bytes = action.Bytes()
+	let n = bytes.Len()
+	if n == 0 { return .Some(.InvalidAction) }
+	var hasNonSpace = false
+	var i = 0
+	for i < n {
+		let b = bytes[i]
+		if b == 0u8 { return .Some(.InvalidAction) }
+		if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 {
+			hasNonSpace = true
+		}
+		i += 1
+	}
+	if !hasNonSpace { return .Some(.InvalidAction) }
+	.None
+}
+
+fun PackPadKey(pad: I32, button: I32) -> I64 {
+	pad as I64 * PAD_KEY_STRIDE + button as I64
+}
+
+/// Declarative mapping from keyboard keys and gamepad buttons to named actions.
+pub struct InputMap {
+	actionNames: List[String]
+	actionIdByName: Map[String, I64]
+	keyBindings: List[KeyBinding]
+	padBindings: List[PadBinding]
+	maxActions: I64
+	maxBindings: I64
+}
+
+def InputMap {
+	/// Creates a new `InputMap` with default action and binding budgets.
+	pub fun New() -> ^InputMap {
+		box InputMap{
+			actionNames: []
+			actionIdByName: Map[String, I64].New()
+			keyBindings: []
+			padBindings: []
+			maxActions: DEFAULT_MAX_ACTIONS
+			maxBindings: DEFAULT_MAX_BINDINGS
+		}
+	}
+
+	/// Creates a new `InputMap` with explicit positive limits for actions and bindings.
+	pub fun NewWithLimits(maxActions: I64, maxBindings: I64) -> ^InputMap ! InputError {
+		if maxActions <= 0 || maxBindings <= 0 {
+			return .Err(InputError.New(.InvalidConfig, "limits must be positive"))
+		}
+		.Ok(box InputMap{
+			actionNames: []
+			actionIdByName: Map[String, I64].New()
+			keyBindings: []
+			padBindings: []
+			maxActions: maxActions
+			maxBindings: maxBindings
+		})
+	}
+
+	/// Returns the number of distinct registered action names.
+	pub fun ActionCount(self) -> I64 {
+		self.actionNames.Len()
+	}
+
+	/// Returns the total number of registered key and gamepad-button bindings.
+	pub fun BindingCount(self) -> I64 {
+		self.keyBindings.Len() + self.padBindings.Len()
+	}
+
+	fun EnsureAction(var self, action: String) -> I64 ! InputError {
+		match ValidateActionName(action) {
+			.Some(_) => {
+				return .Err(InputError.New(.InvalidAction, "action name must be non-empty, non-whitespace, and contain no NUL"))
+			}
+			.None => {}
+		}
+		match self.actionIdByName.Get(action) {
+			.Some(existing) => {
+				return .Ok(existing)
+			}
+			.None => {}
+		}
+		if self.actionNames.Len() >= self.maxActions {
+			return .Err(InputError.New(.InvalidConfig, "action limit reached (" + self.maxActions.ToString() + ")"))
+		}
+		let aid = self.actionNames.Len()
+		self.actionNames.Push(action)
+		self.actionIdByName.Set(action, aid)
+		.Ok(aid)
+	}
+
+	/// Binds a keyboard key code to `action`. Duplicate `(action, key)` bindings are ignored.
+	pub fun BindKey(var self, action: String, key: I32) -> Unit ! InputError {
+		let aid = match self.EnsureAction(action) {
+			.Ok(id) => id
+			.Err(e) => {
+				return .Err(e)
+			}
+		}
+		var i = 0
+		for i < self.keyBindings.Len() {
+			let b = self.keyBindings[i]
+			if b.actionId == aid && b.key == key { return .Ok(.()) }
+			i += 1
+		}
+		if self.BindingCount() >= self.maxBindings {
+			return .Err(InputError.New(.InvalidConfig, "binding limit reached (" + self.maxBindings.ToString() + ")"))
+		}
+		self.keyBindings.Push(KeyBinding{ actionId: aid; key: key })
+		.Ok(.())
+	}
+
+	/// Binds a gamepad button `(pad, button)` to `action`. Rejects negative indices.
+	pub fun BindPadButton(var self, action: String, pad: I32, button: I32) -> Unit ! InputError {
+		if pad < 0 || button < 0 {
+			return .Err(InputError.New(.InvalidConfig, "pad and button indices must be non-negative"))
+		}
+		let aid = match self.EnsureAction(action) {
+			.Ok(id) => id
+			.Err(e) => {
+				return .Err(e)
+			}
+		}
+		var i = 0
+		for i < self.padBindings.Len() {
+			let b = self.padBindings[i]
+			if b.actionId == aid && b.pad == pad && b.button == button { return .Ok(.()) }
+			i += 1
+		}
+		if self.BindingCount() >= self.maxBindings {
+			return .Err(InputError.New(.InvalidConfig, "binding limit reached (" + self.maxBindings.ToString() + ")"))
+		}
+		self.padBindings.Push(PadBinding{ actionId: aid; pad: pad; button: button })
+		.Ok(.())
+	}
+}

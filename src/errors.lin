@@ -1,0 +1,38 @@
+//! Structured input error kinds and diagnostics.
+
+/// Classification of input mapping and configuration failures.
+pub enum InputErrorKind {
+	/// An action name is empty, whitespace-only, contains a NUL byte, or is otherwise invalid.
+	InvalidAction
+	/// A configuration value, limit, pad index, or button index is invalid or exceeds budget.
+	InvalidConfig
+}
+
+def InputErrorKind {
+	/// Returns the canonical machine-friendly kind name.
+	pub fun ToString(self) -> String {
+		match self {
+			.InvalidAction => "InvalidAction"
+			.InvalidConfig => "InvalidConfig"
+		}
+	}
+}
+
+/// Structured error returned by fallible input operations.
+pub struct InputError {
+	pub kind: InputErrorKind
+	pub message: String
+}
+
+def InputError {
+	/// Creates a structured input error with the given kind and message.
+	pub fun New(kind: InputErrorKind, message: String) -> InputError {
+		InputError{ kind: kind; message: message }
+	}
+
+	/// Formats the error as `"input: <Kind>: <message>"`.
+	pub fun ToString(self) -> String {
+		if self.message.Len() == 0 { return "input: " + self.kind.ToString() }
+		"input: " + self.kind.ToString() + ": " + self.message
+	}
+}

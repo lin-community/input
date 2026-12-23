@@ -1,0 +1,116 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun MakeBenchMap() -> ^InputMap {
+	let m = InputMap.New()
+	_ = m.BindKey("left", KEY_A)
+	_ = m.BindKey("left", KEY_LEFT)
+	_ = m.BindKey("right", KEY_D)
+	_ = m.BindKey("right", KEY_RIGHT)
+	_ = m.BindKey("jump", KEY_SPACE)
+	_ = m.BindKey("jump", KEY_W)
+	_ = m.BindPadButton("jump", 0, PAD_BUTTON_SOUTH)
+	_ = m.BindKey("fire", KEY_ENTER)
+	m
+}
+
+@Bench
+fun BenchFeedKeyEvents10k(b: ^testing.Bench) {
+	const N: I64 = 10_000
+	let events: List[InputEvent] = List[InputEvent].WithCapacity(N)
+	var i: I64 = 0
+	for i < N {
+		let r = i % 6
+		if r == 0 {
+			events.Push(.KeyDown(KEY_SPACE))
+		} else if r == 1 {
+			events.Push(.KeyDown(KEY_SPACE))
+		} else if r == 2 {
+			events.Push(.KeyDown(KEY_D))
+		} else if r == 3 {
+			events.Push(.KeyUp(KEY_SPACE))
+		} else if r == 4 {
+			events.Push(.KeyDown(KEY_A))
+		} else {
+			events.Push(.KeyUp(KEY_D))
+		}
+		i += 1
+	}
+	let state = InputState.New(MakeBenchMap())
+	b.Iter(() => {
+		var k: I64 = 0
+		for k < N {
+			state.Feed(events[k])
+			k += 1
+		}
+		state.EndFrame()
+		b.Keep(if state.Down("left") { 1 } else { 0 })
+	})
+}
+
+@Bench
+fun BenchAxisDeadzone10k(b: ^testing.Bench) {
+	const N: I64 = 10_000
+	let samples: List[F64] = List[F64].WithCapacity(N)
+	var i: I64 = 0
+	for i < N {
+		samples.Push(((i % 251) as F64 - 125.0) / 100.0)
+		i += 1
+	}
+	b.Iter(() => {
+		var acc: F64 = 0.0
+		var k: I64 = 0
+		for k < N {
+			acc += ApplyDeadzone(samples[k], DEFAULT_DEADZONE)
+			k += 1
+		}
+		b.Keep(acc)
+	})
+}
+
+@Bench
+fun BenchEndFrame(b: ^testing.Bench) {
+	let state = InputState.New(MakeBenchMap())
+	let flip = box (0 as I64)
+	b.Iter(() => {
+		*flip = 1 - *flip
+		if *flip == 0 {
+			state.Feed(.KeyDown(KEY_SPACE))
+			state.Feed(.MouseWheel(0.0, 1.0))
+		} else {
+			state.Feed(.KeyUp(KEY_SPACE))
+			state.Feed(.MouseWheel(1.0, 0.0))
+		}
+		state.EndFrame()
+		b.Keep(state.Wheel().x + state.Wheel().y)
+	})
+}
+
+@Bench
+fun BenchActionLookup(b: ^testing.Bench) {
+	const N: I64 = 1024
+	let state = InputState.New(MakeBenchMap())
+	state.Feed(.KeyDown(KEY_SPACE))
+	state.Feed(.KeyDown(KEY_D))
+	b.Iter(() => {
+		var hits: I64 = 0
+		var k: I64 = 0
+		for k < N {
+			if state.Down("jump") {
+				hits += 1
+			}
+			if state.Pressed("jump") {
+				hits += 1
+			}
+			if state.Released("fire") {
+				hits += 1
+			}
+			if state.Axis("left", "right") > 0.0 {
+				hits += 1
+			}
+			k += 1
+		}
+		b.Keep(hits)
+	})
+}

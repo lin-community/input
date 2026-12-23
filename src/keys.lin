@@ -1,0 +1,187 @@
+//! Renderer-agnostic key, mouse, and gamepad codes plus configuration and deadzone math.
+
+/// Default radial deadzone applied to gamepad analog axes.
+pub const DEFAULT_DEADZONE: F64 = 0.15
+
+/// Default maximum distinct action names allowed in an `InputMap`.
+pub const DEFAULT_MAX_ACTIONS: I64 = 1024
+
+/// Default maximum total bindings allowed in an `InputMap`.
+pub const DEFAULT_MAX_BINDINGS: I64 = 4096
+
+/// Default maximum concurrently tracked touch contacts in an `InputState`.
+pub const DEFAULT_MAX_TOUCHES: I64 = 64
+
+/// Default maximum gamepad slots tracked by an `InputState`.
+pub const DEFAULT_MAX_PADS: I64 = 8
+
+/// Default maximum analog axes tracked per gamepad slot.
+pub const DEFAULT_MAX_AXES_PER_PAD: I64 = 16
+
+// Common renderer-agnostic keyboard codes (ASCII uppercase for letters/digits).
+pub const KEY_BACKSPACE: I32 = 8
+pub const KEY_TAB: I32 = 9
+pub const KEY_ENTER: I32 = 13
+pub const KEY_ESCAPE: I32 = 27
+pub const KEY_SPACE: I32 = 32
+
+pub const KEY_0: I32 = 48
+pub const KEY_1: I32 = 49
+pub const KEY_2: I32 = 50
+pub const KEY_3: I32 = 51
+pub const KEY_4: I32 = 52
+pub const KEY_5: I32 = 53
+pub const KEY_6: I32 = 54
+pub const KEY_7: I32 = 55
+pub const KEY_8: I32 = 56
+pub const KEY_9: I32 = 57
+
+pub const KEY_A: I32 = 65
+pub const KEY_B: I32 = 66
+pub const KEY_C: I32 = 67
+pub const KEY_D: I32 = 68
+pub const KEY_E: I32 = 69
+pub const KEY_F: I32 = 70
+pub const KEY_G: I32 = 71
+pub const KEY_H: I32 = 72
+pub const KEY_I: I32 = 73
+pub const KEY_J: I32 = 74
+pub const KEY_K: I32 = 75
+pub const KEY_L: I32 = 76
+pub const KEY_M: I32 = 77
+pub const KEY_N: I32 = 78
+pub const KEY_O: I32 = 79
+pub const KEY_P: I32 = 80
+pub const KEY_Q: I32 = 81
+pub const KEY_R: I32 = 82
+pub const KEY_S: I32 = 83
+pub const KEY_T: I32 = 84
+pub const KEY_U: I32 = 85
+pub const KEY_V: I32 = 86
+pub const KEY_W: I32 = 87
+pub const KEY_X: I32 = 88
+pub const KEY_Y: I32 = 89
+pub const KEY_Z: I32 = 90
+
+pub const KEY_LEFT: I32 = 256
+pub const KEY_RIGHT: I32 = 257
+pub const KEY_UP: I32 = 258
+pub const KEY_DOWN: I32 = 259
+pub const KEY_SHIFT: I32 = 260
+pub const KEY_CTRL: I32 = 261
+pub const KEY_ALT: I32 = 262
+pub const KEY_HOME: I32 = 263
+pub const KEY_END: I32 = 264
+pub const KEY_PAGE_UP: I32 = 265
+pub const KEY_PAGE_DOWN: I32 = 266
+pub const KEY_DELETE: I32 = 267
+pub const KEY_INSERT: I32 = 268
+
+pub const KEY_F1: I32 = 290
+pub const KEY_F2: I32 = 291
+pub const KEY_F3: I32 = 292
+pub const KEY_F4: I32 = 293
+pub const KEY_F5: I32 = 294
+pub const KEY_F6: I32 = 295
+pub const KEY_F7: I32 = 296
+pub const KEY_F8: I32 = 297
+pub const KEY_F9: I32 = 298
+pub const KEY_F10: I32 = 299
+pub const KEY_F11: I32 = 300
+pub const KEY_F12: I32 = 301
+
+// Mouse button indices.
+pub const MOUSE_LEFT: I32 = 0
+pub const MOUSE_RIGHT: I32 = 1
+pub const MOUSE_MIDDLE: I32 = 2
+pub const MOUSE_X1: I32 = 3
+pub const MOUSE_X2: I32 = 4
+
+// Standard gamepad button indices.
+pub const PAD_BUTTON_SOUTH: I32 = 0
+pub const PAD_BUTTON_EAST: I32 = 1
+pub const PAD_BUTTON_WEST: I32 = 2
+pub const PAD_BUTTON_NORTH: I32 = 3
+pub const PAD_BUTTON_LB: I32 = 4
+pub const PAD_BUTTON_RB: I32 = 5
+pub const PAD_BUTTON_BACK: I32 = 6
+pub const PAD_BUTTON_START: I32 = 7
+pub const PAD_BUTTON_LS: I32 = 8
+pub const PAD_BUTTON_RS: I32 = 9
+pub const PAD_BUTTON_DPAD_UP: I32 = 10
+pub const PAD_BUTTON_DPAD_DOWN: I32 = 11
+pub const PAD_BUTTON_DPAD_LEFT: I32 = 12
+pub const PAD_BUTTON_DPAD_RIGHT: I32 = 13
+
+// Standard gamepad analog axis indices.
+pub const PAD_AXIS_LEFT_X: I32 = 0
+pub const PAD_AXIS_LEFT_Y: I32 = 1
+pub const PAD_AXIS_RIGHT_X: I32 = 2
+pub const PAD_AXIS_RIGHT_Y: I32 = 3
+pub const PAD_AXIS_LT: I32 = 4
+pub const PAD_AXIS_RT: I32 = 5
+
+/// Two-dimensional floating-point vector for mouse position, scroll wheel, and touch coordinates.
+pub struct Vec2 {
+	pub x: F64
+	pub y: F64
+}
+
+def Vec2 {
+	/// Constructs a `Vec2` from `(x, y)` coordinates.
+	pub fun New(x: F64, y: F64) -> Vec2 {
+		Vec2{ x: x; y: y }
+	}
+
+	/// Returns the zero vector `(0.0, 0.0)`.
+	pub fun Zero() -> Vec2 {
+		Vec2{ x: 0.0; y: 0.0 }
+	}
+}
+
+/// Configuration and pre-allocation bounds for `InputState`.
+pub struct InputConfig {
+	pub deadzone: F64 = DEFAULT_DEADZONE
+	pub maxTouches: I64 = DEFAULT_MAX_TOUCHES
+	pub maxPads: I64 = DEFAULT_MAX_PADS
+	pub maxAxesPerPad: I64 = DEFAULT_MAX_AXES_PER_PAD
+}
+
+def InputConfig {
+	/// Returns default input state configuration (`deadzone = 0.15`).
+	pub fun Default() -> InputConfig {
+		InputConfig{}
+	}
+}
+
+/// Returns `true` when `v` is neither NaN nor infinite.
+@NoGC
+pub fun IsFiniteF64(v: F64) -> Bool {
+	v == v && v - v == 0.0
+}
+
+/// Clamps `raw` to `[-1.0, 1.0]`, zeros values within `deadzone`, and rescales the remainder to `[0.0, 1.0]` preserving sign.
+/// Returns `0.0` for NaN inputs or `deadzone >= 1.0`.
+@NoGC
+pub fun ApplyDeadzone(raw: F64, deadzone: F64) -> F64 {
+	if raw != raw { return 0.0 }
+	var v = raw
+	if v > 1.0 {
+		v = 1.0
+	} else if v < -1.0 {
+		v = -1.0
+	}
+	var dz = deadzone
+	if dz != dz || dz < 0.0 {
+		dz = 0.0
+	}
+	if dz >= 1.0 { return 0.0 }
+	let mag = if v < 0.0 { -v } else { v }
+	if mag <= dz { return 0.0 }
+	let scaled = (mag - dz) / (1.0 - dz)
+	if v < 0.0 {
+		-scaled
+	} else {
+		scaled
+	}
+}

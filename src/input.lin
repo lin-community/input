@@ -1,0 +1,540 @@
+//! Deterministic action-mapping input state machine (zero IO, zero system clock).
+
+const KEY_FAST_LIMIT: I64 = 512
+const MOUSE_FAST_LIMIT: I64 = 16
+
+struct TouchPoint {
+	id: I64
+	x: F64
+	y: F64
+}
+
+/// Frame-stepped deterministic input state built from an `InputMap` snapshot.
+pub struct InputState {
+	actionIdByName: Map[String, I64]
+	actionDownCount: List[I64]
+	actionPressed: List[Bool]
+	actionReleased: List[Bool]
+	dirtyPressed: List[I64]
+	dirtyReleased: List[I64]
+	// Fast direct-index CSR lookup for keys 0..KEY_FAST_LIMIT-1.
+	keyStart: List[I64]
+	keyCount: List[I64]
+	keyActions: List[I64]
+	keyDownFast: List[Bool]
+	// Fallback lookup for extended or negative key codes.
+	keyActionsExtra: Map[I32, List[I64]]
+	keyDownExtra: Map[I32, Bool]
+	// Gamepad button lookup packed as pad * PAD_KEY_STRIDE + button.
+	padActions: Map[I64, List[I64]]
+	padDown: Map[I64, Bool]
+	// Mouse state.
+	mouseX: F64
+	mouseY: F64
+	wheelX: F64
+	wheelY: F64
+	mouseDownFast: List[Bool]
+	mouseDownExtra: Map[I32, Bool]
+	// Multi-touch contacts (bounded flat list, swap-remove on TouchEnd).
+	touches: List[TouchPoint]
+	maxTouches: I64
+	// Gamepad analog axes (flat pad * maxAxesPerPad + axis).
+	padAxes: List[F64]
+	maxPads: I64
+	maxAxesPerPad: I64
+	deadzone: F64
+}
+
+fun ValidateConfig(config: InputConfig) -> ?InputErrorKind {
+	if !IsFiniteF64(config.deadzone) || config.deadzone < 0.0 || config.deadzone >= 1.0 {
+		return .Some(.InvalidConfig)
+	}
+	if config.maxTouches <= 0 || config.maxPads <= 0 || config.maxAxesPerPad <= 0 {
+		return .Some(.InvalidConfig)
+	}
+	// Guard against pad * maxAxesPerPad overflow or unreasonable pre-allocation.
+	if config.maxPads > 1024 || config.maxAxesPerPad > 256 {
+		return .Some(.InvalidConfig)
+	}
+	.None
+}
+
+fun BuildInputState(map: ^InputMap, config: InputConfig) -> ^InputState {
+	let nActions = map.actionNames.Len()
+	let actionIdByName = Map[String, I64].New()
+	var i = 0
+	for i < nActions {
+		actionIdByName.Set(map.actionNames[i], i)
+		i += 1
+	}
+
+	let actionDownCount: List[I64] = List[I64].WithCapacity(nActions)
+	let actionPressed: List[Bool] = List[Bool].WithCapacity(nActions)
+	let actionReleased: List[Bool] = List[Bool].WithCapacity(nActions)
+	i = 0
+	for i < nActions {
+		actionDownCount.Push(0)
+		actionPressed.Push(false)
+		actionReleased.Push(false)
+		i += 1
+	}
+
+	// Build direct CSR table for keys in [0, KEY_FAST_LIMIT).
+	let keyCount: List[I64] = List[I64].WithCapacity(KEY_FAST_LIMIT)
+	let keyStart: List[I64] = List[I64].WithCapacity(KEY_FAST_LIMIT)
+	let keyDownFast: List[Bool] = List[Bool].WithCapacity(KEY_FAST_LIMIT)
+	i = 0
+	for i < KEY_FAST_LIMIT {
+		keyCount.Push(0)
+		keyStart.Push(0)
+		keyDownFast.Push(false)
+		i += 1
+	}
+
+	let keyActionsExtra: Map[I32, List[I64]] = Map[I32, List[I64]].New()
+	var fastTotal: I64 = 0
+	i = 0
+	for i < map.keyBindings.Len() {
+		let kb = map.keyBindings[i]
+		if kb.key >= 0 && kb.key as I64 < KEY_FAST_LIMIT {
+			let ki = kb.key as I64
+			keyCount[ki] += 1
+			fastTotal += 1
+		} else {
+			match keyActionsExtra.Get(kb.key) {
+				.Some(list) => {
+					list.Push(kb.actionId)
+				}
+				.None => {
+					let list: List[I64] = [kb.actionId]
+					keyActionsExtra.Set(kb.key, list)
+				}
+			}
+		}
+		i += 1
+	}
+
+	var offset: I64 = 0
+	i = 0
+	for i < KEY_FAST_LIMIT {
+		keyStart[i] = offset
+		offset += keyCount[i]
+		i += 1
+	}
+
+	let keyActions: List[I64] = List[I64].WithCapacity(fastTotal)
+	let cursor: List[I64] = List[I64].WithCapacity(KEY_FAST_LIMIT)
+	i = 0
+	for i < fastTotal {
+		keyActions.Push(0)
+		i += 1
+	}
+	i = 0
+	for i < KEY_FAST_LIMIT {
+		cursor.Push(keyStart[i])
+		i += 1
+	}
+	i = 0
+	for i < map.keyBindings.Len() {
+		let kb = map.keyBindings[i]
+		if kb.key >= 0 && kb.key as I64 < KEY_FAST_LIMIT {
+			let ki = kb.key as I64
+			let pos = cursor[ki]
+			keyActions[pos] = kb.actionId
+			cursor[ki] = pos + 1
+		}
+		i += 1
+	}
+
+	let padActions: Map[I64, List[I64]] = Map[I64, List[I64]].New()
+	i = 0
+	for i < map.padBindings.Len() {
+		let pb = map.padBindings[i]
+		let pk = PackPadKey(pb.pad, pb.button)
+		match padActions.Get(pk) {
+			.Some(list) => {
+				list.Push(pb.actionId)
+			}
+			.None => {
+				let list: List[I64] = [pb.actionId]
+				padActions.Set(pk, list)
+			}
+		}
+		i += 1
+	}
+
+	let mouseDownFast: List[Bool] = List[Bool].WithCapacity(MOUSE_FAST_LIMIT)
+	i = 0
+	for i < MOUSE_FAST_LIMIT {
+		mouseDownFast.Push(false)
+		i += 1
+	}
+
+	let axisTotal = config.maxPads * config.maxAxesPerPad
+	let padAxes: List[F64] = List[F64].WithCapacity(axisTotal)
+	i = 0
+	for i < axisTotal {
+		padAxes.Push(0.0)
+		i += 1
+	}
+
+	box InputState{
+		actionIdByName: actionIdByName
+		actionDownCount: actionDownCount
+		actionPressed: actionPressed
+		actionReleased: actionReleased
+		dirtyPressed: []
+		dirtyReleased: []
+		keyStart: keyStart
+		keyCount: keyCount
+		keyActions: keyActions
+		keyDownFast: keyDownFast
+		keyActionsExtra: keyActionsExtra
+		keyDownExtra: Map[I32, Bool].New()
+		padActions: padActions
+		padDown: Map[I64, Bool].New()
+		mouseX: 0.0
+		mouseY: 0.0
+		wheelX: 0.0
+		wheelY: 0.0
+		mouseDownFast: mouseDownFast
+		mouseDownExtra: Map[I32, Bool].New()
+		touches: []
+		maxTouches: config.maxTouches
+		padAxes: padAxes
+		maxPads: config.maxPads
+		maxAxesPerPad: config.maxAxesPerPad
+		deadzone: config.deadzone
+	}
+}
+
+def InputState {
+	/// Creates an `InputState` using `InputConfig.Default()` and a snapshot of `map`.
+	pub fun New(map: ^InputMap) -> ^InputState {
+		BuildInputState(map, InputConfig.Default())
+	}
+
+	/// Creates an `InputState` with validated custom deadzone and resource limits.
+	pub fun NewWithConfig(map: ^InputMap, config: InputConfig) -> ^InputState ! InputError {
+		match ValidateConfig(config) {
+			.Some(_) => {
+				return .Err(InputError.New(.InvalidConfig, "invalid deadzone or capacity limits"))
+			}
+			.None => {}
+		}
+		.Ok(BuildInputState(map, config))
+	}
+
+	fun PressAction(var self, aid: I64) {
+		let prev = self.actionDownCount[aid]
+		self.actionDownCount[aid] = prev + 1
+		if prev == 0 && !self.actionPressed[aid] {
+			self.actionPressed[aid] = true
+			self.dirtyPressed.Push(aid)
+		}
+	}
+
+	fun ReleaseAction(var self, aid: I64) {
+		let prev = self.actionDownCount[aid]
+		if prev <= 0 { return }
+		let next = prev - 1
+		self.actionDownCount[aid] = next
+		if next == 0 && !self.actionReleased[aid] {
+			self.actionReleased[aid] = true
+			self.dirtyReleased.Push(aid)
+		}
+	}
+
+	fun HandleKeyDown(var self, key: I32) {
+		if key >= 0 && key as I64 < KEY_FAST_LIMIT {
+			let ki = key as I64
+			if self.keyDownFast[ki] { return }
+			self.keyDownFast[ki] = true
+			let start = self.keyStart[ki]
+			let end = start + self.keyCount[ki]
+			var i = start
+			for i < end {
+				self.PressAction(self.keyActions[i])
+				i += 1
+			}
+			return
+		}
+		if self.keyDownExtra.GetOr(key, false) { return }
+		self.keyDownExtra.Set(key, true)
+		match self.keyActionsExtra.Get(key) {
+			.Some(list) => {
+				var i = 0
+				for i < list.Len() {
+					self.PressAction(list[i])
+					i += 1
+				}
+			}
+			.None => {}
+		}
+	}
+
+	fun HandleKeyUp(var self, key: I32) {
+		if key >= 0 && key as I64 < KEY_FAST_LIMIT {
+			let ki = key as I64
+			if !self.keyDownFast[ki] { return }
+			self.keyDownFast[ki] = false
+			let start = self.keyStart[ki]
+			let end = start + self.keyCount[ki]
+			var i = start
+			for i < end {
+				self.ReleaseAction(self.keyActions[i])
+				i += 1
+			}
+			return
+		}
+		if !self.keyDownExtra.GetOr(key, false) { return }
+		self.keyDownExtra.Set(key, false)
+		match self.keyActionsExtra.Get(key) {
+			.Some(list) => {
+				var i = 0
+				for i < list.Len() {
+					self.ReleaseAction(list[i])
+					i += 1
+				}
+			}
+			.None => {}
+		}
+	}
+
+	fun HandlePadButtonDown(var self, pad: I32, button: I32) {
+		if pad < 0 || button < 0 { return }
+		let pk = PackPadKey(pad, button)
+		if self.padDown.GetOr(pk, false) { return }
+		self.padDown.Set(pk, true)
+		match self.padActions.Get(pk) {
+			.Some(list) => {
+				var i = 0
+				for i < list.Len() {
+					self.PressAction(list[i])
+					i += 1
+				}
+			}
+			.None => {}
+		}
+	}
+
+	fun HandlePadButtonUp(var self, pad: I32, button: I32) {
+		if pad < 0 || button < 0 { return }
+		let pk = PackPadKey(pad, button)
+		if !self.padDown.GetOr(pk, false) { return }
+		self.padDown.Set(pk, false)
+		match self.padActions.Get(pk) {
+			.Some(list) => {
+				var i = 0
+				for i < list.Len() {
+					self.ReleaseAction(list[i])
+					i += 1
+				}
+			}
+			.None => {}
+		}
+	}
+
+	fun HandleTouchStart(var self, id: I64, x: F64, y: F64) {
+		if !IsFiniteF64(x) || !IsFiniteF64(y) { return }
+		var i = 0
+		for i < self.touches.Len() {
+			if self.touches[i].id == id {
+				self.touches[i] = TouchPoint{ id: id; x: x; y: y }
+				return
+			}
+			i += 1
+		}
+		if self.touches.Len() >= self.maxTouches { return }
+		self.touches.Push(TouchPoint{ id: id; x: x; y: y })
+	}
+
+	fun HandleTouchMove(var self, id: I64, x: F64, y: F64) {
+		if !IsFiniteF64(x) || !IsFiniteF64(y) { return }
+		var i = 0
+		for i < self.touches.Len() {
+			if self.touches[i].id == id {
+				self.touches[i] = TouchPoint{ id: id; x: x; y: y }
+				return
+			}
+			i += 1
+		}
+	}
+
+	fun HandleTouchEnd(var self, id: I64) {
+		let n = self.touches.Len()
+		var i = 0
+		for i < n {
+			if self.touches[i].id == id {
+				let lastIdx = n - 1
+				if i != lastIdx {
+					self.touches[i] = self.touches[lastIdx]
+				}
+				_ = self.touches.Pop()
+				return
+			}
+			i += 1
+		}
+	}
+
+	/// Advances the input state machine by one event.
+	pub fun Feed(var self, ev: InputEvent) {
+		match ev {
+			.KeyDown(key) => {
+				self.HandleKeyDown(key)
+			}
+			.KeyUp(key) => {
+				self.HandleKeyUp(key)
+			}
+			.MouseMove(x, y) => {
+				if IsFiniteF64(x) && IsFiniteF64(y) {
+					self.mouseX = x
+					self.mouseY = y
+				}
+			}
+			.MouseDown(button) => {
+				if button >= 0 && button as I64 < MOUSE_FAST_LIMIT {
+					self.mouseDownFast[button as I64] = true
+				} else {
+					self.mouseDownExtra.Set(button, true)
+				}
+			}
+			.MouseUp(button) => {
+				if button >= 0 && button as I64 < MOUSE_FAST_LIMIT {
+					self.mouseDownFast[button as I64] = false
+				} else {
+					self.mouseDownExtra.Set(button, false)
+				}
+			}
+			.MouseWheel(dx, dy) => {
+				if IsFiniteF64(dx) {
+					self.wheelX += dx
+				}
+				if IsFiniteF64(dy) {
+					self.wheelY += dy
+				}
+			}
+			.TouchStart(id, x, y) => {
+				self.HandleTouchStart(id, x, y)
+			}
+			.TouchMove(id, x, y) => {
+				self.HandleTouchMove(id, x, y)
+			}
+			.TouchEnd(id) => {
+				self.HandleTouchEnd(id)
+			}
+			.PadButtonDown(pad, button) => {
+				self.HandlePadButtonDown(pad, button)
+			}
+			.PadButtonUp(pad, button) => {
+				self.HandlePadButtonUp(pad, button)
+			}
+			.PadAxis(pad, axis, value) => {
+				if pad >= 0 && axis >= 0 && pad as I64 < self.maxPads && axis as I64 < self.maxAxesPerPad {
+					let slot = pad as I64 * self.maxAxesPerPad + axis as I64
+					self.padAxes[slot] = ApplyDeadzone(value, self.deadzone)
+				}
+			}
+		}
+	}
+
+	/// Clears per-frame edge flags (`Pressed`, `Released`) and resets accumulated wheel deltas.
+	pub fun EndFrame(var self) {
+		var i = 0
+		for i < self.dirtyPressed.Len() {
+			self.actionPressed[self.dirtyPressed[i]] = false
+			i += 1
+		}
+		self.dirtyPressed.Clear()
+		i = 0
+		for i < self.dirtyReleased.Len() {
+			self.actionReleased[self.dirtyReleased[i]] = false
+			i += 1
+		}
+		self.dirtyReleased.Clear()
+		self.wheelX = 0.0
+		self.wheelY = 0.0
+	}
+
+	/// Returns `true` while any binding mapped to `action` is held down.
+	pub fun Down(self, action: String) -> Bool {
+		match self.actionIdByName.Get(action) {
+			.Some(aid) => self.actionDownCount[aid] > 0
+			.None => false
+		}
+	}
+
+	/// Returns `true` if `action` transitioned from up to down during the current frame.
+	pub fun Pressed(self, action: String) -> Bool {
+		match self.actionIdByName.Get(action) {
+			.Some(aid) => self.actionPressed[aid]
+			.None => false
+		}
+	}
+
+	/// Returns `true` if `action` transitioned from down to up during the current frame.
+	pub fun Released(self, action: String) -> Bool {
+		match self.actionIdByName.Get(action) {
+			.Some(aid) => self.actionReleased[aid]
+			.None => false
+		}
+	}
+
+	/// Returns a digital axis value in `{-1.0, 0.0, 1.0}` from negative and positive action names.
+	pub fun Axis(self, negAction: String, posAction: String) -> F64 {
+		let neg = self.Down(negAction)
+		let pos = self.Down(posAction)
+		if pos && !neg {
+			1.0
+		} else if neg && !pos {
+			-1.0
+		} else {
+			0.0
+		}
+	}
+
+	/// Returns the last recorded mouse cursor position.
+	pub fun MousePos(self) -> Vec2 {
+		Vec2{ x: self.mouseX; y: self.mouseY }
+	}
+
+	/// Returns `true` while the given mouse button is held down.
+	pub fun MouseDown(self, button: I32) -> Bool {
+		if button >= 0 && button as I64 < MOUSE_FAST_LIMIT {
+			self.mouseDownFast[button as I64]
+		} else {
+			self.mouseDownExtra.GetOr(button, false)
+		}
+	}
+
+	/// Returns the accumulated scroll wheel delta for the current frame.
+	pub fun Wheel(self) -> Vec2 {
+		Vec2{ x: self.wheelX; y: self.wheelY }
+	}
+
+	/// Returns the number of currently active touch contacts.
+	pub fun TouchCount(self) -> I64 {
+		self.touches.Len()
+	}
+
+	/// Returns the current position of touch contact `id`, or `.None` if inactive.
+	pub fun TouchPos(self, id: I64) -> ?Vec2 {
+		var i = 0
+		for i < self.touches.Len() {
+			if self.touches[i].id == id {
+				return .Some(Vec2{ x: self.touches[i].x; y: self.touches[i].y })
+			}
+			i += 1
+		}
+		.None
+	}
+
+	/// Returns the deadzone-normalized, clamped analog axis value in `[-1.0, 1.0]`.
+	pub fun PadAxis(self, pad: I32, axis: I32) -> F64 {
+		if pad < 0 || axis < 0 || pad as I64 >= self.maxPads || axis as I64 >= self.maxAxesPerPad {
+			return 0.0
+		}
+		let slot = pad as I64 * self.maxAxesPerPad + axis as I64
+		self.padAxes[slot]
+	}
+}

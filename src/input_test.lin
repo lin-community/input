@@ -1,0 +1,530 @@
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+
+fun AbsDiff(a: F64, b: F64) -> F64 {
+	let d = a - b
+	if d < 0.0 {
+		-d
+	} else {
+		d
+	}
+}
+
+fun AssertNear(t: ^testing.Test, actual: F64, expected: F64, eps: F64, label: String) {
+	t.Assert(AbsDiff(actual, expected) <= eps, label + " expected=" + expected.ToString() + " actual=" + actual.ToString())
+}
+
+fun AssertBindOk(t: ^testing.Test, res: Unit ! InputError, label: String) {
+	match res {
+		.Ok(_) => {}
+		.Err(e) => {
+			t.Fail(label + ": unexpected error: " + e.ToString())
+		}
+	}
+}
+
+fun AssertErrKind[T](t: ^testing.Test, res: T ! InputError, expected: InputErrorKind, label: String) {
+	match res {
+		.Ok(_) => {
+			t.Fail(label + ": expected error " + expected.ToString() + " but got Ok")
+		}
+		.Err(e) => {
+			t.Equal(e.kind.ToString(), expected.ToString(), label)
+		}
+	}
+}
+
+fun MakeStandardMap(t: ^testing.Test) -> ^InputMap {
+	let m = InputMap.New()
+	AssertBindOk(t, m.BindKey("left", KEY_A), "bind left A")
+	AssertBindOk(t, m.BindKey("left", KEY_LEFT), "bind left Arrow")
+	AssertBindOk(t, m.BindKey("right", KEY_D), "bind right D")
+	AssertBindOk(t, m.BindKey("right", KEY_RIGHT), "bind right Arrow")
+	AssertBindOk(t, m.BindKey("jump", KEY_SPACE), "bind jump Space")
+	AssertBindOk(t, m.BindKey("jump", KEY_W), "bind jump W")
+	AssertBindOk(t, m.BindPadButton("jump", 0, PAD_BUTTON_SOUTH), "bind jump pad")
+	AssertBindOk(t, m.BindKey("fire", KEY_ENTER), "bind fire Enter")
+	m
+}
+
+// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-061 / #ISSUE-063. Keep the 4-worker
+// race test first in the file with independent InputState instances sharing a
+// read-only InputMap.
+@Test
+fun TestConcurrentIndependentInstancesRace(t: ^testing.Test) {
+	let sharedMap = MakeStandardMap(t)
+	let tasks: List[Task[I64]] = []
+	var w = 0
+	for w < 4 {
+		let workerId = w as I64
+		tasks.Push(spawn RaceWorker(sharedMap, workerId, 500))
+		w += 1
+	}
+	var i = 0
+	for i < tasks.Len() {
+		let got = tasks[i].Join()
+		t.Equal(got, 500 * 4 + i as I64, "worker checksum " + i.ToString())
+		i += 1
+	}
+}
+
+fun RaceWorker(sharedMap: ^InputMap, workerId: I64, iters: I64) -> I64 {
+	let state = InputState.New(sharedMap)
+	var score: I64 = 0
+	var i: I64 = 0
+	for i < iters {
+		state.Feed(.KeyDown(KEY_SPACE))
+		if state.Pressed("jump") {
+			score += 1
+		}
+		state.Feed(.KeyDown(KEY_SPACE))
+		state.Feed(.KeyDown(KEY_D))
+		if state.Axis("left", "right") == 1.0 {
+			score += 1
+		}
+		state.Feed(.MouseWheel(0.0, 1.5))
+		state.Feed(.TouchStart(workerId * 1000 + i, 10.0, 20.0))
+		if state.TouchCount() == 1 {
+			score += 1
+		}
+		state.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, 0.50))
+		if state.PadAxis(0, PAD_AXIS_LEFT_X) > 0.4 {
+			score += 1
+		}
+		state.Feed(.TouchEnd(workerId * 1000 + i))
+		state.Feed(.KeyUp(KEY_SPACE))
+		state.Feed(.KeyUp(KEY_D))
+		state.EndFrame()
+		i += 1
+	}
+	score + workerId
+}
+
+@Test
+fun TestKeyLifecycleAndRepeat(t: ^testing.Test) {
+	let m = MakeStandardMap(t)
+	let s = InputState.New(m)
+
+	t.Assert(!s.Down("jump") && !s.Pressed("jump") && !s.Released("jump"), "initial jump idle")
+
+	// First press triggers Down + Pressed.
+	s.Feed(.KeyDown(KEY_SPACE))
+	t.Assert(s.Down("jump"), "down on KeyDown")
+	t.Assert(s.Pressed("jump"), "pressed on initial KeyDown")
+	t.Assert(!s.Released("jump"), "not released on KeyDown")
+
+	// Repeat KeyDown in the same frame must not retrigger anything.
+	s.Feed(.KeyDown(KEY_SPACE))
+	t.Assert(s.Down("jump") && s.Pressed("jump"), "same-frame repeat preserves held")
+
+	// After EndFrame, Pressed clears while Down stays true.
+	s.EndFrame()
+	t.Assert(s.Down("jump"), "still down after EndFrame")
+	t.Assert(!s.Pressed("jump"), "pressed cleared after EndFrame")
+	t.Assert(!s.Released("jump"), "released still false")
+
+	// OS key repeat in a later frame MUST NOT retrigger Pressed.
+	s.Feed(.KeyDown(KEY_SPACE))
+	t.Assert(s.Down("jump"), "still down on repeat")
+	t.Assert(!s.Pressed("jump"), "repeat must not retrigger Pressed")
+	t.Assert(!s.Released("jump"), "repeat must not trigger Released")
+
+	// Release sets Released=true and Down=false.
+	s.Feed(.KeyUp(KEY_SPACE))
+	t.Assert(!s.Down("jump"), "up after KeyUp")
+	t.Assert(!s.Pressed("jump"), "not pressed on KeyUp")
+	t.Assert(s.Released("jump"), "released on KeyUp")
+
+	s.EndFrame()
+	t.Assert(!s.Down("jump") && !s.Pressed("jump") && !s.Released("jump"), "cleared after EndFrame")
+
+	// Duplicate KeyUp when already up is a no-op.
+	s.Feed(.KeyUp(KEY_SPACE))
+	t.Assert(!s.Released("jump"), "duplicate KeyUp does not trigger Released")
+
+	// Same-frame tap: Down=false, Pressed=true, Released=true.
+	s.Feed(.KeyDown(KEY_ENTER))
+	s.Feed(.KeyUp(KEY_ENTER))
+	t.Assert(!s.Down("fire"), "tap ends up")
+	t.Assert(s.Pressed("fire"), "tap sets pressed")
+	t.Assert(s.Released("fire"), "tap sets released")
+	s.EndFrame()
+	t.Assert(!s.Pressed("fire") && !s.Released("fire"), "tap edges clear")
+}
+
+@Test
+fun TestMultiKeySameAction(t: ^testing.Test) {
+	let m = MakeStandardMap(t)
+	// Duplicate bind must be idempotent and not inflate down count.
+	AssertBindOk(t, m.BindKey("jump", KEY_SPACE), "dup bind jump space")
+	AssertBindOk(t, m.BindPadButton("jump", 0, PAD_BUTTON_SOUTH), "dup bind jump pad")
+	t.Equal(m.BindingCount(), 8, "duplicate bindings ignored")
+
+	let s = InputState.New(m)
+	s.Feed(.KeyDown(KEY_SPACE))
+	t.Assert(s.Down("jump") && s.Pressed("jump"), "first key presses action")
+
+	s.EndFrame()
+	s.Feed(.KeyDown(KEY_W))
+	t.Assert(s.Down("jump"), "second key keeps action down")
+	t.Assert(!s.Pressed("jump"), "second key does not retrigger Pressed while already down")
+
+	s.Feed(.PadButtonDown(0, PAD_BUTTON_SOUTH))
+	t.Assert(s.Down("jump"), "pad button holds action")
+
+	// Releasing first key while others are held must NOT release the action.
+	s.Feed(.KeyUp(KEY_SPACE))
+	t.Assert(s.Down("jump"), "still down after releasing space")
+	t.Assert(!s.Released("jump"), "not released while W and pad held")
+
+	// Duplicate release of space must NOT decrement count further.
+	s.Feed(.KeyUp(KEY_SPACE))
+	t.Assert(s.Down("jump") && !s.Released("jump"), "duplicate KeyUp ignored")
+
+	s.Feed(.KeyUp(KEY_W))
+	t.Assert(s.Down("jump") && !s.Released("jump"), "still down while pad held")
+
+	// Duplicate pad button down does not inflate count.
+	s.Feed(.PadButtonDown(0, PAD_BUTTON_SOUTH))
+	s.Feed(.PadButtonUp(0, PAD_BUTTON_SOUTH))
+	t.Assert(!s.Down("jump"), "all bindings released")
+	t.Assert(s.Released("jump"), "released when last binding goes up")
+}
+
+@Test
+fun TestDigitalAxis(t: ^testing.Test) {
+	let m = MakeStandardMap(t)
+	let s = InputState.New(m)
+
+	AssertNear(t, s.Axis("left", "right"), 0.0, 1e-12, "idle axis")
+	s.Feed(.KeyDown(KEY_A))
+	AssertNear(t, s.Axis("left", "right"), -1.0, 1e-12, "left axis")
+	s.Feed(.KeyDown(KEY_D))
+	AssertNear(t, s.Axis("left", "right"), 0.0, 1e-12, "both cancel")
+	s.Feed(.KeyUp(KEY_A))
+	AssertNear(t, s.Axis("left", "right"), 1.0, 1e-12, "right axis")
+	s.Feed(.KeyDown(KEY_LEFT))
+	AssertNear(t, s.Axis("left", "right"), 0.0, 1e-12, "alt left cancels")
+	s.Feed(.KeyUp(KEY_LEFT))
+	s.Feed(.KeyUp(KEY_D))
+	AssertNear(t, s.Axis("left", "right"), 0.0, 1e-12, "back to zero")
+	AssertNear(t, s.Axis("missing_a", "missing_b"), 0.0, 1e-12, "unknown actions zero")
+}
+
+@Test
+fun TestPadAxisDeadzone(t: ^testing.Test) {
+	let m = InputMap.New()
+	let s = InputState.New(m)
+
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), 0.0, 1e-12, "initial axis")
+
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, 0.10))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), 0.0, 1e-12, "0.10 inside deadzone")
+
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, -0.10))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), 0.0, 1e-12, "-0.10 inside deadzone")
+
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, 0.15))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), 0.0, 1e-12, "0.15 edge deadzone")
+
+	let expectedPos = (0.50 - 0.15) / 0.85
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, 0.50))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), expectedPos, 1e-12, "0.50 scaled")
+
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, -0.50))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), -expectedPos, 1e-12, "-0.50 scaled")
+
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, 1.0))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), 1.0, 1e-12, "1.0 full scale")
+
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, 2.5))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), 1.0, 1e-12, "clamp > 1.0")
+
+	s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, -3.0))
+	AssertNear(t, s.PadAxis(0, PAD_AXIS_LEFT_X), -1.0, 1e-12, "clamp < -1.0")
+
+	// Custom deadzone = 0.0 passes through linearly.
+	let cfg = InputConfig{ deadzone: 0.0 }
+	let s0 = match InputState.NewWithConfig(m, cfg) {
+		.Ok(st) => st
+		.Err(e) => {
+			t.Fail("unexpected config err: " + e.ToString())
+			return
+		}
+	}
+	s0.Feed(.PadAxis(1, 2, 0.10))
+	AssertNear(t, s0.PadAxis(1, 2), 0.10, 1e-12, "zero deadzone passthrough")
+	AssertNear(t, s0.PadAxis(0, 2), 0.0, 1e-12, "other pad untouched")
+}
+
+@Test
+fun TestMouseAndWheelReset(t: ^testing.Test) {
+	let s = InputState.New(InputMap.New())
+	s.Feed(.MouseMove(123.5, -45.25))
+	let pos = s.MousePos()
+	AssertNear(t, pos.x, 123.5, 1e-12, "mouse x")
+	AssertNear(t, pos.y, -45.25, 1e-12, "mouse y")
+
+	s.Feed(.MouseDown(MOUSE_LEFT))
+	s.Feed(.MouseDown(42))
+	s.Feed(.MouseDown(-1))
+	t.Assert(s.MouseDown(MOUSE_LEFT), "left down")
+	t.Assert(!s.MouseDown(MOUSE_RIGHT), "right up")
+	t.Assert(s.MouseDown(42), "extra button down")
+	t.Assert(s.MouseDown(-1), "negative button down")
+	s.Feed(.MouseUp(MOUSE_LEFT))
+	s.Feed(.MouseUp(42))
+	t.Assert(!s.MouseDown(MOUSE_LEFT) && !s.MouseDown(42), "buttons released")
+
+	s.Feed(.MouseWheel(1.0, 2.5))
+	s.Feed(.MouseWheel(-0.25, 1.5))
+	let w1 = s.Wheel()
+	AssertNear(t, w1.x, 0.75, 1e-12, "wheel x accumulated")
+	AssertNear(t, w1.y, 4.0, 1e-12, "wheel y accumulated")
+
+	s.EndFrame()
+	let w2 = s.Wheel()
+	AssertNear(t, w2.x, 0.0, 1e-12, "wheel x reset")
+	AssertNear(t, w2.y, 0.0, 1e-12, "wheel y reset")
+	// Mouse position persists across frames.
+	AssertNear(t, s.MousePos().x, 123.5, 1e-12, "mouse pos persists")
+}
+
+@Test
+fun TestMultiTouchTracking(t: ^testing.Test) {
+	let s = InputState.New(InputMap.New())
+	t.Equal(s.TouchCount(), 0, "initial touches")
+
+	s.Feed(.TouchStart(10, 1.0, 2.0))
+	s.Feed(.TouchStart(20, 3.0, 4.0))
+	s.Feed(.TouchStart(30, 5.0, 6.0))
+	t.Equal(s.TouchCount(), 3, "three active touches")
+
+	// Restarting existing touch updates position without adding duplicate.
+	s.Feed(.TouchStart(20, 30.0, 40.0))
+	t.Equal(s.TouchCount(), 3, "duplicate start updates in place")
+
+	s.Feed(.TouchMove(10, 11.0, 22.0))
+	s.Feed(.TouchMove(999, 1.0, 1.0))
+	t.Equal(s.TouchCount(), 3, "stray move ignored")
+
+	// Remove middle contact (exercises swap-remove).
+	s.Feed(.TouchEnd(20))
+	s.Feed(.TouchEnd(20))
+	t.Equal(s.TouchCount(), 2, "touch 20 removed once")
+	match s.TouchPos(20) {
+		.Some(_) => t.Fail("touch 20 should be gone")
+		.None => {}
+	}
+	match s.TouchPos(10) {
+		.Some(p) => {
+			AssertNear(t, p.x, 11.0, 1e-12, "touch 10 x")
+			AssertNear(t, p.y, 22.0, 1e-12, "touch 10 y")
+		}
+		.None => t.Fail("touch 10 missing")
+	}
+	match s.TouchPos(30) {
+		.Some(p) => {
+			AssertNear(t, p.x, 5.0, 1e-12, "touch 30 x after swap")
+			AssertNear(t, p.y, 6.0, 1e-12, "touch 30 y after swap")
+		}
+		.None => t.Fail("touch 30 missing")
+	}
+
+	s.Feed(.TouchEnd(10))
+	s.Feed(.TouchEnd(30))
+	t.Equal(s.TouchCount(), 0, "all touches ended")
+}
+
+@Test
+fun TestExtendedKeysAndSnapshotIsolation(t: ^testing.Test) {
+	let m = InputMap.New()
+	let extKey: I32 = 1073741904 // outside fast 0..511 table
+	AssertBindOk(t, m.BindKey("ext", extKey), "bind ext")
+	AssertBindOk(t, m.BindKey("neg", -7), "bind neg")
+
+	let s = InputState.New(m)
+	// Mutate map AFTER creating state snapshot.
+	AssertBindOk(t, m.BindKey("later", KEY_Z), "bind later")
+
+	s.Feed(.KeyDown(extKey))
+	t.Assert(s.Down("ext") && s.Pressed("ext"), "ext key down")
+	s.EndFrame()
+	s.Feed(.KeyDown(extKey))
+	t.Assert(s.Down("ext") && !s.Pressed("ext"), "ext key repeat ignored")
+	s.Feed(.KeyUp(extKey))
+	t.Assert(!s.Down("ext") && s.Released("ext"), "ext key released")
+
+	s.Feed(.KeyDown(-7))
+	t.Assert(s.Down("neg") && s.Pressed("neg"), "negative key down")
+	s.Feed(.KeyUp(-7))
+	t.Assert(!s.Down("neg") && s.Released("neg"), "negative key released")
+
+	s.Feed(.KeyDown(KEY_Z))
+	t.Assert(!s.Down("later"), "snapshot ignores post-New bindings")
+}
+
+@Test
+fun TestAdversarialValidationAndBounds(t: ^testing.Test) {
+	let m = InputMap.New()
+	AssertErrKind(t, m.BindKey("", KEY_A), .InvalidAction, "empty action")
+	AssertErrKind(t, m.BindKey("   \t\r\n", KEY_A), .InvalidAction, "whitespace action")
+	AssertErrKind(t, m.BindKey("bad\0name", KEY_A), .InvalidAction, "nul action")
+	AssertErrKind(t, m.BindPadButton("jump", -1, 0), .InvalidConfig, "negative pad")
+	AssertErrKind(t, m.BindPadButton("jump", 0, -1), .InvalidConfig, "negative button")
+
+	// Exact-budget pass and +1 reject.
+	let lim = match InputMap.NewWithLimits(2, 2) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("NewWithLimits failed: " + e.ToString())
+			return
+		}
+	}
+	AssertBindOk(t, lim.BindKey("a1", KEY_A), "a1 within limit")
+	AssertBindOk(t, lim.BindKey("a2", KEY_B), "a2 at limit")
+	AssertErrKind(t, lim.BindKey("a3", KEY_C), .InvalidConfig, "a3 exceeds maxActions")
+	AssertErrKind(t, lim.BindKey("a1", KEY_C), .InvalidConfig, "b3 exceeds maxBindings")
+	AssertErrKind(t, InputMap.NewWithLimits(0, 10), .InvalidConfig, "zero maxActions")
+	AssertErrKind(t, InputMap.NewWithLimits(10, -1), .InvalidConfig, "negative maxBindings")
+
+	let nan = 0.0 / 0.0
+	let inf = 1.0 / 0.0
+	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ deadzone: -0.01 }), .InvalidConfig, "neg deadzone")
+	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ deadzone: 1.0 }), .InvalidConfig, "deadzone == 1.0")
+	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ deadzone: nan }), .InvalidConfig, "nan deadzone")
+	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ deadzone: inf }), .InvalidConfig, "inf deadzone")
+	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ maxTouches: 0 }), .InvalidConfig, "zero maxTouches")
+	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ maxPads: 2048 }), .InvalidConfig, "huge maxPads")
+	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ maxAxesPerPad: 512 }), .InvalidConfig, "huge maxAxesPerPad")
+
+	// Error formatting sanity.
+	let err = InputError.New(.InvalidAction, "bad")
+	t.Equal(err.ToString(), "input: InvalidAction: bad", "error ToString")
+	let errEmpty = InputError.New(.InvalidConfig, "")
+	t.Equal(errEmpty.ToString(), "input: InvalidConfig", "error ToString empty msg")
+	let z = Vec2.Zero()
+	let p = Vec2.New(1.0, 2.0)
+	t.Assert(z.x == 0.0 && z.y == 0.0 && p.x == 1.0 && p.y == 2.0, "Vec2 constructors")
+}
+
+@Test
+fun TestAdversarialEvents(t: ^testing.Test) {
+	let m = MakeStandardMap(t)
+	let cfg = InputConfig{
+		deadzone: DEFAULT_DEADZONE
+		maxTouches: 3
+		maxPads: 2
+		maxAxesPerPad: 4
+	}
+	let s = match InputState.NewWithConfig(m, cfg) {
+		.Ok(v) => v
+		.Err(e) => {
+			t.Fail("NewWithConfig failed: " + e.ToString())
+			return
+		}
+	}
+
+	let nan = 0.0 / 0.0
+	let inf = 1.0 / 0.0
+	let ninf = -1.0 / 0.0
+
+	s.Feed(.PadAxis(0, 0, nan))
+	AssertNear(t, s.PadAxis(0, 0), 0.0, 1e-12, "NaN axis -> 0.0")
+	s.Feed(.PadAxis(0, 0, inf))
+	AssertNear(t, s.PadAxis(0, 0), 1.0, 1e-12, "+Inf axis -> 1.0")
+	s.Feed(.PadAxis(0, 0, ninf))
+	AssertNear(t, s.PadAxis(0, 0), -1.0, 1e-12, "-Inf axis -> -1.0")
+
+	// Out-of-range pad/axis safely ignored.
+	s.Feed(.PadAxis(-1, 0, 0.9))
+	s.Feed(.PadAxis(2, 0, 0.9))
+	s.Feed(.PadAxis(0, 4, 0.9))
+	AssertNear(t, s.PadAxis(-1, 0), 0.0, 1e-12, "oob neg pad")
+	AssertNear(t, s.PadAxis(2, 0), 0.0, 1e-12, "oob pad")
+	AssertNear(t, s.PadAxis(0, 4), 0.0, 1e-12, "oob axis")
+
+	s.Feed(.PadButtonDown(-1, 0))
+	s.Feed(.PadButtonUp(-1, 0))
+	s.Feed(.PadButtonDown(0, -1))
+	s.Feed(.PadButtonUp(0, -1))
+
+	// Non-finite mouse/wheel/touch events do not poison state.
+	s.Feed(.MouseMove(10.0, 20.0))
+	s.Feed(.MouseMove(nan, 50.0))
+	s.Feed(.MouseMove(50.0, inf))
+	AssertNear(t, s.MousePos().x, 10.0, 1e-12, "mouse x unpoisoned")
+	AssertNear(t, s.MousePos().y, 20.0, 1e-12, "mouse y unpoisoned")
+
+	s.Feed(.MouseWheel(1.0, 2.0))
+	s.Feed(.MouseWheel(nan, inf))
+	AssertNear(t, s.Wheel().x, 1.0, 1e-12, "wheel x unpoisoned")
+	AssertNear(t, s.Wheel().y, 2.0, 1e-12, "wheel y unpoisoned")
+
+	// Touch flood capped at maxTouches = 3.
+	s.Feed(.TouchStart(1, nan, 0.0))
+	t.Equal(s.TouchCount(), 0, "NaN touch ignored")
+	s.Feed(.TouchStart(1, 1.0, 1.0))
+	s.Feed(.TouchStart(2, 2.0, 2.0))
+	s.Feed(.TouchStart(3, 3.0, 3.0))
+	s.Feed(.TouchStart(4, 4.0, 4.0))
+	t.Equal(s.TouchCount(), 3, "touch count capped at maxTouches")
+	match s.TouchPos(4) {
+		.Some(_) => t.Fail("overflow touch should be dropped")
+		.None => {}
+	}
+}
+
+@Test
+fun TestStress100kEvents(t: ^testing.Test) {
+	let m = MakeStandardMap(t)
+	let s = InputState.New(m)
+	const TOTAL: I64 = 100_000
+	var pressedEdges: I64 = 0
+	var releasedEdges: I64 = 0
+	var frames: I64 = 0
+	var i: I64 = 0
+	for i < TOTAL {
+		let k = i % 10
+		if k == 0 {
+			s.Feed(.KeyDown(KEY_SPACE))
+		} else if k == 1 {
+			s.Feed(.KeyDown(KEY_SPACE)) // repeat
+		} else if k == 2 {
+			s.Feed(.KeyUp(KEY_SPACE))
+		} else if k == 3 {
+			s.Feed(.KeyDown(KEY_D))
+		} else if k == 4 {
+			s.Feed(.KeyUp(KEY_D))
+		} else if k == 5 {
+			s.Feed(.MouseMove((i % 1920) as F64, (i % 1080) as F64))
+		} else if k == 6 {
+			s.Feed(.MouseWheel(0.0, 0.5))
+		} else if k == 7 {
+			let raw = ((i % 200) as F64 - 100.0) / 80.0
+			s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, raw))
+		} else if k == 8 {
+			s.Feed(.TouchStart(1, 5.0, 6.0))
+		} else {
+			s.Feed(.TouchEnd(1))
+			if s.Pressed("jump") {
+				pressedEdges += 1
+			}
+			if s.Released("jump") {
+				releasedEdges += 1
+			}
+			s.EndFrame()
+			frames += 1
+		}
+		i += 1
+	}
+	t.Equal(frames, 10_000, "10k frames")
+	t.Equal(pressedEdges, 10_000, "one jump press edge per frame")
+	t.Equal(releasedEdges, 10_000, "one jump release edge per frame")
+	t.Assert(!s.Down("jump") && !s.Down("right"), "no stuck actions")
+	t.Equal(s.TouchCount(), 0, "no leaked touches")
+	AssertNear(t, s.Wheel().y, 0.0, 1e-12, "wheel reset after final EndFrame")
+	let ax = s.PadAxis(0, PAD_AXIS_LEFT_X)
+	t.Assert(IsFiniteF64(ax) && ax >= -1.0 && ax <= 1.0, "axis finite and clamped")
+}
