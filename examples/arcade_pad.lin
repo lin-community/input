@@ -1,0 +1,262 @@
+//! Example: arcade gamepad virtual key mapping (D-Pad, A, B, START, SELECT)
+//! with deterministic per-button frame debouncing built on `input`.
+
+import input
+
+const MASK_UP: U8 = 1u8
+const MASK_DOWN: U8 = 2u8
+const MASK_LEFT: U8 = 4u8
+const MASK_RIGHT: U8 = 8u8
+const MASK_A: U8 = 16u8
+const MASK_B: U8 = 32u8
+const MASK_START: U8 = 64u8
+const MASK_SELECT: U8 = 128u8
+
+struct DebouncedButton {
+	action: String
+	mask: U8
+	stable: Bool
+	pressed: Bool
+	released: Bool
+	cooldown: I64
+}
+
+struct ArcadePad {
+	state: ^input.InputState
+	buttons: List[DebouncedButton]
+	debounceFrames: I64
+}
+
+def ArcadePad {
+	pub fun New(map: ^input.InputMap, debounceFrames: I64) -> ^ArcadePad {
+		let buttons: List[DebouncedButton] = [DebouncedButton{
+			action: "dpad_up"
+			mask: MASK_UP
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}, DebouncedButton{
+			action: "dpad_down"
+			mask: MASK_DOWN
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}, DebouncedButton{
+			action: "dpad_left"
+			mask: MASK_LEFT
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}, DebouncedButton{
+			action: "dpad_right"
+			mask: MASK_RIGHT
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}, DebouncedButton{
+			action: "btn_a"
+			mask: MASK_A
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}, DebouncedButton{
+			action: "btn_b"
+			mask: MASK_B
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}, DebouncedButton{
+			action: "btn_start"
+			mask: MASK_START
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}, DebouncedButton{
+			action: "btn_select"
+			mask: MASK_SELECT
+			stable: false
+			pressed: false
+			released: false
+			cooldown: 0
+		}]
+		box ArcadePad{
+			state: input.InputState.New(map)
+			buttons: buttons
+			debounceFrames: debounceFrames
+		}
+	}
+
+	pub fun Feed(var self, ev: input.InputEvent) {
+		self.state.Feed(ev)
+	}
+
+	pub fun Sample(var self) -> U8 {
+		var mask: U8 = 0u8
+		var i = 0
+		for i < self.buttons.Len() {
+			var b = self.buttons[i]
+			let rawDown = self.state.Down(b.action)
+			b.pressed = false
+			b.released = false
+			if b.cooldown > 0 {
+				b.cooldown -= 1
+			} else if rawDown != b.stable {
+				b.stable = rawDown
+				b.cooldown = self.debounceFrames
+				if rawDown {
+					b.pressed = true
+				} else {
+					b.released = true
+				}
+			}
+			if b.stable {
+				mask = mask | b.mask
+			}
+			self.buttons[i] = b
+			i += 1
+		}
+		mask
+	}
+
+	pub fun EndFrame(var self) {
+		self.state.EndFrame()
+	}
+
+	pub fun RawAxisX(self) -> F64 {
+		self.state.Axis("dpad_left", "dpad_right")
+	}
+
+	pub fun RawAxisY(self) -> F64 {
+		self.state.Axis("dpad_up", "dpad_down")
+	}
+
+	pub fun Pressed(self, action: String) -> Bool {
+		var i = 0
+		for i < self.buttons.Len() {
+			if self.buttons[i].action == action { return self.buttons[i].pressed }
+			i += 1
+		}
+		false
+	}
+
+	pub fun Released(self, action: String) -> Bool {
+		var i = 0
+		for i < self.buttons.Len() {
+			if self.buttons[i].action == action { return self.buttons[i].released }
+			i += 1
+		}
+		false
+	}
+}
+
+fun BuildArcadeMap() -> ^input.InputMap ! input.InputError {
+	let map = input.InputMap.New()
+	// D-Pad (keyboard WASD / arrows + gamepad 0 D-Pad)
+	try map.BindKey("dpad_up", input.KEY_W)
+	try map.BindKey("dpad_up", input.KEY_UP)
+	try map.BindPadButton("dpad_up", 0, input.PAD_BUTTON_DPAD_UP)
+
+	try map.BindKey("dpad_down", input.KEY_S)
+	try map.BindKey("dpad_down", input.KEY_DOWN)
+	try map.BindPadButton("dpad_down", 0, input.PAD_BUTTON_DPAD_DOWN)
+
+	try map.BindKey("dpad_left", input.KEY_A)
+	try map.BindKey("dpad_left", input.KEY_LEFT)
+	try map.BindPadButton("dpad_left", 0, input.PAD_BUTTON_DPAD_LEFT)
+
+	try map.BindKey("dpad_right", input.KEY_D)
+	try map.BindKey("dpad_right", input.KEY_RIGHT)
+	try map.BindPadButton("dpad_right", 0, input.PAD_BUTTON_DPAD_RIGHT)
+
+	// Face buttons A / B
+	try map.BindKey("btn_a", input.KEY_J)
+	try map.BindKey("btn_a", input.KEY_Z)
+	try map.BindKey("btn_a", input.KEY_SPACE)
+	try map.BindPadButton("btn_a", 0, input.PAD_BUTTON_SOUTH)
+
+	try map.BindKey("btn_b", input.KEY_K)
+	try map.BindKey("btn_b", input.KEY_X)
+	try map.BindPadButton("btn_b", 0, input.PAD_BUTTON_EAST)
+
+	// System buttons START / SELECT
+	try map.BindKey("btn_start", input.KEY_ENTER)
+	try map.BindPadButton("btn_start", 0, input.PAD_BUTTON_START)
+
+	try map.BindKey("btn_select", input.KEY_TAB)
+	try map.BindKey("btn_select", input.KEY_SHIFT)
+	try map.BindPadButton("btn_select", 0, input.PAD_BUTTON_BACK)
+
+	.Ok(map)
+}
+
+pub fun Main() -> I64 {
+	let map = match BuildArcadeMap() {
+		.Ok(m) => m
+		.Err(e) => {
+			Println(e.ToString())
+			return 1
+		}
+	}
+
+	let pad = ArcadePad.New(map, 2)
+
+	// Frame 1: press D-Pad Right (keyboard) and A (keyboard + gamepad)
+	pad.Feed(.KeyDown(input.KEY_D))
+	pad.Feed(.KeyDown(input.KEY_J))
+	pad.Feed(.PadButtonDown(0, input.PAD_BUTTON_SOUTH))
+	let f1 = pad.Sample()
+	if f1 != MASK_RIGHT | MASK_A || !pad.Pressed("btn_a") || pad.RawAxisX() != 1.0 {
+		Println("frame 1 mismatch")
+		return 1
+	}
+	pad.EndFrame()
+
+	// Frame 2: OS key repeat on J and noisy B press while A's keyboard binding releases
+	pad.Feed(.KeyDown(input.KEY_J))
+	pad.Feed(.KeyUp(input.KEY_J))
+	pad.Feed(.KeyDown(input.KEY_K))
+	let f2 = pad.Sample()
+	if f2 != MASK_RIGHT | MASK_A | MASK_B || pad.Pressed("btn_a") || !pad.Pressed("btn_b") {
+		Println("frame 2 mismatch")
+		return 1
+	}
+	pad.EndFrame()
+
+	// Frame 3: bounce release on B within 2-frame debounce cooldown is ignored
+	pad.Feed(.KeyUp(input.KEY_K))
+	let f3 = pad.Sample()
+	if f3 != MASK_RIGHT | MASK_A | MASK_B {
+		Println("frame 3 debounce mismatch")
+		return 1
+	}
+	pad.EndFrame()
+
+	// Frame 4: cooldown still active for 1 more tick
+	let f4 = pad.Sample()
+	if f4 != MASK_RIGHT | MASK_A | MASK_B {
+		Println("frame 4 debounce mismatch")
+		return 1
+	}
+	pad.EndFrame()
+
+	// Frame 5: B settles to released; release A's remaining gamepad binding and press START/SELECT
+	pad.Feed(.PadButtonUp(0, input.PAD_BUTTON_SOUTH))
+	pad.Feed(.KeyDown(input.KEY_ENTER))
+	pad.Feed(.PadButtonDown(0, input.PAD_BUTTON_BACK))
+	let f5 = pad.Sample()
+	if f5 != MASK_RIGHT | MASK_START | MASK_SELECT || !pad.Released("btn_b") || !pad.Pressed("btn_start") || !pad.Pressed("btn_select") {
+		Println("frame 5 mismatch")
+		return 1
+	}
+	pad.EndFrame()
+
+	Println("arcade_pad ok: actions=${map.ActionCount()} bindings=${map.BindingCount()} final_mask=${f5}")
+	0
+}
