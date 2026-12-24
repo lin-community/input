@@ -1,0 +1,150 @@
+# Lin Programming Language — LLM Reference (lin 0.21.0)
+
+> Auto-generated directly from the compiler's embedded prelude SSOT and source ASTs (`lin doc --format llms`).
+
+## Syntax & Anti-Hallucination Quick Reference
+- **Declarations**: `fun Name(a: I64, b: String) -> I64 { ... }`, `let x = 1` (immutable), `var y = 2` (mutable), `const N = 10`. Visibility: `pub`, `internal`, or private by default. No `fn`, `mut`, `:=`, or mandatory semicolons.
+- **Methods & Traits**: `def Point { pub fun Len(self) -> F64 { ... }; pub fun Move(var self, dx: F64) { ... } }` and `def Point: ToString { ... }` (use `def`, NOT `impl`).
+- **Types & Generics**: `I8/I16/I32/I64/I128/ISize`, `U8/U16/U32/U64/U128/USize`, `F16/F32/F64`, `Bool`, `Char`, `String`, `Unit` (`F16`/`I128`/`U128` are non-FFI-safe across `@Extern`/`@Export`). Generics use brackets: `List[T]`, `Map[K, V]`, `Set[T]`, `?T` (`Option[T]`), `T ! E` (`Result[T, E]`), `^T` (heap ref), `*T` (unsafe raw ptr).
+- **Literals & Strings**: list `[1, 2]`, map `["k": 1]`, empty map `[:]`, struct `Point{ x: 1; y: 2 }` (separate inline fields with `;` or newlines, NOT `,`), byte literal `b'a'`, string interpolation `"hi ${name}"`, multiline indent-stripped `"""..."""` (content begins on next line), and raw strings `#"no "escape""#` / `#"""..."""#`.
+- **Control Flow**: `if cond { ... } else { ... }`, `if let .Some(v) = opt { ... }`, `for x in xs { ... }`, `for cond { ... }` (NO `while` keyword), `match v { .Ok(x) => x; .Err(e) => ... }`, `defer { ... }`.
+- **Error Handling**: `Result[T, E]` is written `T ! E` with `.Ok(v)` / `.Err(e)`. Propagate errors with prefix `try expr` (NOT postfix `?`). Coalesce `?T` with `opt ?? fallback`.
+- **Concurrency**: `let tk = spawn { ... }; tk.Join()`, `Channel[T].New(cap)` (`ch <- v`, `<-ch`), `Mutex[T].New(init)` (`.With[R]((st) => ...)` / `.Get()` / `.Set(v)`).
+- **Attributes & Testing**: `@Test fun TestFoo(t: ^testing.Test)`, `@Bench fun BenchFoo(b: ^testing.Bench)`, `@Derive(.Ord, .ToString)`, `@When(BuildTarget.OS == .Windows)`, `@file:When(...)`, `@Embed("file")`, `@Extern("sym", abi: "c")`.
+- **Machine-Readable CLI**: `lin check --format json`, `lin build --format json`, `lin test --format json`, `lin inspect --format json`, `lin targets --format json`, `lin doc --format llms`, `lin mcp`.
+
+## Module `src`
+Structured input error kinds and diagnostics.
+- `pub enum InputErrorKind { InvalidAction InvalidConfig }` — Classification of input mapping and configuration failures.
+- `pub fun InputErrorKind.ToString(self) -> String` — Returns the canonical machine-friendly kind name.
+- `pub struct InputError { pub kind: InputErrorKind pub message: String }` — Structured error returned by fallible input operations.
+- `pub fun InputError.New(kind: InputErrorKind, message: String) -> InputError` — Creates a structured input error with the given kind and message.
+- `pub fun InputError.ToString(self) -> String` — Formats the error as `"input: <Kind>: <message>"`.
+- `pub struct InputState { /* private fields */ }` — Frame-stepped deterministic input state built from an `InputMap` snapshot.
+- `pub fun InputState.New(map: ^InputMap) -> ^InputState` — Creates an `InputState` using `InputConfig.Default()` and a snapshot of `map`.
+- `pub fun InputState.NewWithConfig(map: ^InputMap, config: InputConfig) -> Result[^InputState,InputError]` — Creates an `InputState` with validated custom deadzone and resource limits.
+- `pub fun InputState.Feed(var self, ev: InputEvent)` — Advances the input state machine by one event.
+- `pub fun InputState.EndFrame(var self)` — Clears per-frame edge flags (`Pressed`, `Released`) and resets accumulated wheel deltas.
+- `pub fun InputState.Down(self, action: String) -> Bool` — Returns `true` while any binding mapped to `action` is held down.
+- `pub fun InputState.Pressed(self, action: String) -> Bool` — Returns `true` if `action` transitioned from up to down during the current frame.
+- `pub fun InputState.Released(self, action: String) -> Bool` — Returns `true` if `action` transitioned from down to up during the current frame.
+- `pub fun InputState.Axis(self, negAction: String, posAction: String) -> F64` — Returns a digital axis value in `{-1.0, 0.0, 1.0}` from negative and positive action names.
+- `pub fun InputState.MousePos(self) -> Vec2` — Returns the last recorded mouse cursor position.
+- `pub fun InputState.MouseDown(self, button: I32) -> Bool` — Returns `true` while the given mouse button is held down.
+- `pub fun InputState.Wheel(self) -> Vec2` — Returns the accumulated scroll wheel delta for the current frame.
+- `pub fun InputState.TouchCount(self) -> I64` — Returns the number of currently active touch contacts.
+- `pub fun InputState.TouchPos(self, id: I64) -> Option[Vec2]` — Returns the current position of touch contact `id`, or `.None` if inactive.
+- `pub fun InputState.PadAxis(self, pad: I32, axis: I32) -> F64` — Returns the deadzone-normalized, clamped analog axis value in `[-1.0, 1.0]`.
+- `pub const DEFAULT_DEADZONE: F64` — Default radial deadzone applied to gamepad analog axes.
+- `pub const DEFAULT_MAX_ACTIONS: I64` — Default maximum distinct action names allowed in an `InputMap`.
+- `pub const DEFAULT_MAX_BINDINGS: I64` — Default maximum total bindings allowed in an `InputMap`.
+- `pub const DEFAULT_MAX_TOUCHES: I64` — Default maximum concurrently tracked touch contacts in an `InputState`.
+- `pub const DEFAULT_MAX_PADS: I64` — Default maximum gamepad slots tracked by an `InputState`.
+- `pub const DEFAULT_MAX_AXES_PER_PAD: I64` — Default maximum analog axes tracked per gamepad slot.
+- `pub const KEY_BACKSPACE: I32` — Default maximum analog axes tracked per gamepad slot.
+- `pub const KEY_TAB: I32`
+- `pub const KEY_ENTER: I32`
+- `pub const KEY_ESCAPE: I32`
+- `pub const KEY_SPACE: I32`
+- `pub const KEY_0: I32`
+- `pub const KEY_1: I32`
+- `pub const KEY_2: I32`
+- `pub const KEY_3: I32`
+- `pub const KEY_4: I32`
+- `pub const KEY_5: I32`
+- `pub const KEY_6: I32`
+- `pub const KEY_7: I32`
+- `pub const KEY_8: I32`
+- `pub const KEY_9: I32`
+- `pub const KEY_A: I32`
+- `pub const KEY_B: I32` — Default maximum analog axes tracked per gamepad slot.
+- `pub const KEY_C: I32`
+- `pub const KEY_D: I32`
+- `pub const KEY_E: I32`
+- `pub const KEY_F: I32`
+- `pub const KEY_G: I32`
+- `pub const KEY_H: I32`
+- `pub const KEY_I: I32`
+- `pub const KEY_J: I32`
+- `pub const KEY_K: I32`
+- `pub const KEY_L: I32`
+- `pub const KEY_M: I32`
+- `pub const KEY_N: I32`
+- `pub const KEY_O: I32`
+- `pub const KEY_P: I32`
+- `pub const KEY_Q: I32`
+- `pub const KEY_R: I32`
+- `pub const KEY_S: I32`
+- `pub const KEY_T: I32`
+- `pub const KEY_U: I32`
+- `pub const KEY_V: I32`
+- `pub const KEY_W: I32`
+- `pub const KEY_X: I32`
+- `pub const KEY_Y: I32`
+- `pub const KEY_Z: I32`
+- `pub const KEY_LEFT: I32`
+- `pub const KEY_RIGHT: I32`
+- `pub const KEY_UP: I32`
+- `pub const KEY_DOWN: I32`
+- `pub const KEY_SHIFT: I32`
+- `pub const KEY_CTRL: I32`
+- `pub const KEY_ALT: I32`
+- `pub const KEY_HOME: I32`
+- `pub const KEY_END: I32`
+- `pub const KEY_PAGE_UP: I32`
+- `pub const KEY_PAGE_DOWN: I32`
+- `pub const KEY_DELETE: I32`
+- `pub const KEY_INSERT: I32`
+- `pub const KEY_F1: I32`
+- `pub const KEY_F2: I32`
+- `pub const KEY_F3: I32`
+- `pub const KEY_F4: I32`
+- `pub const KEY_F5: I32`
+- `pub const KEY_F6: I32`
+- `pub const KEY_F7: I32`
+- `pub const KEY_F8: I32`
+- `pub const KEY_F9: I32`
+- `pub const KEY_F10: I32`
+- `pub const KEY_F11: I32`
+- `pub const KEY_F12: I32`
+- `pub const MOUSE_LEFT: I32`
+- `pub const MOUSE_RIGHT: I32`
+- `pub const MOUSE_MIDDLE: I32`
+- `pub const MOUSE_X1: I32`
+- `pub const MOUSE_X2: I32`
+- `pub const PAD_BUTTON_SOUTH: I32`
+- `pub const PAD_BUTTON_EAST: I32`
+- `pub const PAD_BUTTON_WEST: I32`
+- `pub const PAD_BUTTON_NORTH: I32`
+- `pub const PAD_BUTTON_LB: I32`
+- `pub const PAD_BUTTON_RB: I32`
+- `pub const PAD_BUTTON_BACK: I32`
+- `pub const PAD_BUTTON_START: I32`
+- `pub const PAD_BUTTON_LS: I32`
+- `pub const PAD_BUTTON_RS: I32`
+- `pub const PAD_BUTTON_DPAD_UP: I32`
+- `pub const PAD_BUTTON_DPAD_DOWN: I32`
+- `pub const PAD_BUTTON_DPAD_LEFT: I32`
+- `pub const PAD_BUTTON_DPAD_RIGHT: I32`
+- `pub const PAD_AXIS_LEFT_X: I32`
+- `pub const PAD_AXIS_LEFT_Y: I32`
+- `pub const PAD_AXIS_RIGHT_X: I32`
+- `pub const PAD_AXIS_RIGHT_Y: I32`
+- `pub const PAD_AXIS_LT: I32`
+- `pub const PAD_AXIS_RT: I32`
+- `pub struct Vec2 { pub x: F64 pub y: F64 }` — Two-dimensional floating-point vector for mouse position, scroll wheel, and touch coordinates.
+- `pub fun Vec2.New(x: F64, y: F64) -> Vec2` — Constructs a `Vec2` from `(x, y)` coordinates.
+- `pub fun Vec2.Zero() -> Vec2` — Returns the zero vector `(0.0, 0.0)`.
+- `pub struct InputConfig { pub deadzone: F64 pub maxTouches: I64 pub maxPads: I64 pub maxAxesPerPad: I64 }` — Configuration and pre-allocation bounds for `InputState`.
+- `pub fun InputConfig.Default() -> InputConfig` — Returns default input state configuration (`deadzone = 0.15`).
+- `pub fun IsFiniteF64(v: F64) -> Bool` — Returns `true` when `v` is neither NaN nor infinite.
+- `pub fun ApplyDeadzone(raw: F64, deadzone: F64) -> F64` — Clamps `raw` to `[-1.0, 1.0]`, zeros values within `deadzone`, and rescales the remainder to `[0.0, 1.0]` preserving sign.
+- `pub enum InputEvent { KeyDown(I32) KeyUp(I32) MouseMove(F64, F64) MouseDown(I32) MouseUp(I32) MouseWheel(F64, F64) TouchStart(I64, F64, F64) TouchMove(I64, F64, F64) TouchEnd(I64) PadButtonDown(I32, I32) PadButtonUp(I32, I32) PadAxis(I32, I32, F64) }` — Renderer-agnostic input event stream.
+- `pub struct InputMap { /* private fields */ }` — Declarative mapping from keyboard keys and gamepad buttons to named actions.
+- `pub fun InputMap.New() -> ^InputMap` — Creates a new `InputMap` with default action and binding budgets.
+- `pub fun InputMap.NewWithLimits(maxActions: I64, maxBindings: I64) -> Result[^InputMap,InputError]` — Creates a new `InputMap` with explicit positive limits for actions and bindings.
+- `pub fun InputMap.ActionCount(self) -> I64` — Returns the number of distinct registered action names.
+- `pub fun InputMap.BindingCount(self) -> I64` — Returns the total number of registered key and gamepad-button bindings.
+- `pub fun InputMap.BindKey(var self, action: String, key: I32) -> Result[Unit,InputError]` — Binds a keyboard key code to `action`. Duplicate `(action, key)` bindings are ignored.
+- `pub fun InputMap.BindPadButton(var self, action: String, pad: I32, button: I32) -> Result[Unit,InputError]` — Binds a gamepad button `(pad, button)` to `action`. Rejects negative indices.
+
