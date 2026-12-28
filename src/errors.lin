@@ -32,7 +32,9 @@ def InputError {
 
 	/// Formats the error as `"input: <Kind>: <message>"`.
 	pub fun ToString(self) -> String {
-		if self.message.Len() == 0 { return "input: " + self.kind.ToString() }
+		if self.message.Len() == 0 {
+			return "input: " + self.kind.ToString()
+		}
 		"input: " + self.kind.ToString() + ": " + self.message
 	}
 }

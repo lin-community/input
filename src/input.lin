@@ -236,7 +236,9 @@ def InputState {
 
 	fun ReleaseAction(var self, aid: I64) {
 		let prev = self.actionDownCount[aid]
-		if prev <= 0 { return }
+		if prev <= 0 {
+			return
+		}
 		let next = prev - 1
 		self.actionDownCount[aid] = next
 		if next == 0 && !self.actionReleased[aid] {
@@ -248,7 +250,9 @@ def InputState {
 	fun HandleKeyDown(var self, key: I32) {
 		if key >= 0 && key as I64 < KEY_FAST_LIMIT {
 			let ki = key as I64
-			if self.keyDownFast[ki] { return }
+			if self.keyDownFast[ki] {
+				return
+			}
 			self.keyDownFast[ki] = true
 			let start = self.keyStart[ki]
 			let end = start + self.keyCount[ki]
@@ -259,7 +263,9 @@ def InputState {
 			}
 			return
 		}
-		if self.keyDownExtra.GetOr(key, false) { return }
+		if self.keyDownExtra.GetOr(key, false) {
+			return
+		}
 		self.keyDownExtra.Set(key, true)
 		match self.keyActionsExtra.Get(key) {
 			.Some(list) => {
@@ -276,7 +282,9 @@ def InputState {
 	fun HandleKeyUp(var self, key: I32) {
 		if key >= 0 && key as I64 < KEY_FAST_LIMIT {
 			let ki = key as I64
-			if !self.keyDownFast[ki] { return }
+			if !self.keyDownFast[ki] {
+				return
+			}
 			self.keyDownFast[ki] = false
 			let start = self.keyStart[ki]
 			let end = start + self.keyCount[ki]
@@ -287,7 +295,9 @@ def InputState {
 			}
 			return
 		}
-		if !self.keyDownExtra.GetOr(key, false) { return }
+		if !self.keyDownExtra.GetOr(key, false) {
+			return
+		}
 		self.keyDownExtra.Set(key, false)
 		match self.keyActionsExtra.Get(key) {
 			.Some(list) => {
@@ -302,9 +312,13 @@ def InputState {
 	}
 
 	fun HandlePadButtonDown(var self, pad: I32, button: I32) {
-		if pad < 0 || button < 0 { return }
+		if pad < 0 || button < 0 {
+			return
+		}
 		let pk = PackPadKey(pad, button)
-		if self.padDown.GetOr(pk, false) { return }
+		if self.padDown.GetOr(pk, false) {
+			return
+		}
 		self.padDown.Set(pk, true)
 		match self.padActions.Get(pk) {
 			.Some(list) => {
@@ -319,9 +333,13 @@ def InputState {
 	}
 
 	fun HandlePadButtonUp(var self, pad: I32, button: I32) {
-		if pad < 0 || button < 0 { return }
+		if pad < 0 || button < 0 {
+			return
+		}
 		let pk = PackPadKey(pad, button)
-		if !self.padDown.GetOr(pk, false) { return }
+		if !self.padDown.GetOr(pk, false) {
+			return
+		}
 		self.padDown.Set(pk, false)
 		match self.padActions.Get(pk) {
 			.Some(list) => {
@@ -336,7 +354,9 @@ def InputState {
 	}
 
 	fun HandleTouchStart(var self, id: I64, x: F64, y: F64) {
-		if !IsFiniteF64(x) || !IsFiniteF64(y) { return }
+		if !IsFiniteF64(x) || !IsFiniteF64(y) {
+			return
+		}
 		var i = 0
 		for i < self.touches.Len() {
 			if self.touches[i].id == id {
@@ -345,12 +365,16 @@ def InputState {
 			}
 			i += 1
 		}
-		if self.touches.Len() >= self.maxTouches { return }
+		if self.touches.Len() >= self.maxTouches {
+			return
+		}
 		self.touches.Push(TouchPoint{ id: id; x: x; y: y })
 	}
 
 	fun HandleTouchMove(var self, id: I64, x: F64, y: F64) {
-		if !IsFiniteF64(x) || !IsFiniteF64(y) { return }
+		if !IsFiniteF64(x) || !IsFiniteF64(y) {
+			return
+		}
 		var i = 0
 		for i < self.touches.Len() {
 			if self.touches[i].id == id {

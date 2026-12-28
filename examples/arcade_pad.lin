@@ -29,63 +29,72 @@ struct ArcadePad {
 
 def ArcadePad {
 	pub fun New(map: ^input.InputMap, debounceFrames: I64) -> ^ArcadePad {
-		let buttons: List[DebouncedButton] = [DebouncedButton{
-			action: "dpad_up"
-			mask: MASK_UP
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}, DebouncedButton{
-			action: "dpad_down"
-			mask: MASK_DOWN
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}, DebouncedButton{
-			action: "dpad_left"
-			mask: MASK_LEFT
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}, DebouncedButton{
-			action: "dpad_right"
-			mask: MASK_RIGHT
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}, DebouncedButton{
-			action: "btn_a"
-			mask: MASK_A
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}, DebouncedButton{
-			action: "btn_b"
-			mask: MASK_B
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}, DebouncedButton{
-			action: "btn_start"
-			mask: MASK_START
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}, DebouncedButton{
-			action: "btn_select"
-			mask: MASK_SELECT
-			stable: false
-			pressed: false
-			released: false
-			cooldown: 0
-		}]
+		let buttons: List[DebouncedButton] = [
+			DebouncedButton{
+				action: "dpad_up"
+				mask: MASK_UP
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+			DebouncedButton{
+				action: "dpad_down"
+				mask: MASK_DOWN
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+			DebouncedButton{
+				action: "dpad_left"
+				mask: MASK_LEFT
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+			DebouncedButton{
+				action: "dpad_right"
+				mask: MASK_RIGHT
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+			DebouncedButton{
+				action: "btn_a"
+				mask: MASK_A
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+			DebouncedButton{
+				action: "btn_b"
+				mask: MASK_B
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+			DebouncedButton{
+				action: "btn_start"
+				mask: MASK_START
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+			DebouncedButton{
+				action: "btn_select"
+				mask: MASK_SELECT
+				stable: false
+				pressed: false
+				released: false
+				cooldown: 0
+			},
+		]
 		box ArcadePad{
 			state: input.InputState.New(map)
 			buttons: buttons
@@ -140,7 +149,9 @@ def ArcadePad {
 	pub fun Pressed(self, action: String) -> Bool {
 		var i = 0
 		for i < self.buttons.Len() {
-			if self.buttons[i].action == action { return self.buttons[i].pressed }
+			if self.buttons[i].action == action {
+				return self.buttons[i].pressed
+			}
 			i += 1
 		}
 		false
@@ -149,7 +160,9 @@ def ArcadePad {
 	pub fun Released(self, action: String) -> Bool {
 		var i = 0
 		for i < self.buttons.Len() {
-			if self.buttons[i].action == action { return self.buttons[i].released }
+			if self.buttons[i].action == action {
+				return self.buttons[i].released
+			}
 			i += 1
 		}
 		false
@@ -212,7 +225,7 @@ pub fun Main() -> I64 {
 	pad.Feed(.KeyDown(input.KEY_J))
 	pad.Feed(.PadButtonDown(0, input.PAD_BUTTON_SOUTH))
 	let f1 = pad.Sample()
-	if f1 != MASK_RIGHT | MASK_A || !pad.Pressed("btn_a") || pad.RawAxisX() != 1.0 {
+	if f1 != (MASK_RIGHT | MASK_A) || !pad.Pressed("btn_a") || pad.RawAxisX() != 1.0 {
 		Println("frame 1 mismatch")
 		return 1
 	}
@@ -223,7 +236,7 @@ pub fun Main() -> I64 {
 	pad.Feed(.KeyUp(input.KEY_J))
 	pad.Feed(.KeyDown(input.KEY_K))
 	let f2 = pad.Sample()
-	if f2 != MASK_RIGHT | MASK_A | MASK_B || pad.Pressed("btn_a") || !pad.Pressed("btn_b") {
+	if f2 != (MASK_RIGHT | MASK_A | MASK_B) || pad.Pressed("btn_a") || !pad.Pressed("btn_b") {
 		Println("frame 2 mismatch")
 		return 1
 	}
@@ -232,7 +245,7 @@ pub fun Main() -> I64 {
 	// Frame 3: bounce release on B within 2-frame debounce cooldown is ignored
 	pad.Feed(.KeyUp(input.KEY_K))
 	let f3 = pad.Sample()
-	if f3 != MASK_RIGHT | MASK_A | MASK_B {
+	if f3 != (MASK_RIGHT | MASK_A | MASK_B) {
 		Println("frame 3 debounce mismatch")
 		return 1
 	}
@@ -240,7 +253,7 @@ pub fun Main() -> I64 {
 
 	// Frame 4: cooldown still active for 1 more tick
 	let f4 = pad.Sample()
-	if f4 != MASK_RIGHT | MASK_A | MASK_B {
+	if f4 != (MASK_RIGHT | MASK_A | MASK_B) {
 		Println("frame 4 debounce mismatch")
 		return 1
 	}
@@ -251,7 +264,8 @@ pub fun Main() -> I64 {
 	pad.Feed(.KeyDown(input.KEY_ENTER))
 	pad.Feed(.PadButtonDown(0, input.PAD_BUTTON_BACK))
 	let f5 = pad.Sample()
-	if f5 != MASK_RIGHT | MASK_START | MASK_SELECT || !pad.Released("btn_b") || !pad.Pressed("btn_start") || !pad.Pressed("btn_select") {
+	if f5 != (MASK_RIGHT | MASK_START | MASK_SELECT) || !pad.Released("btn_b") ||
+			!pad.Pressed("btn_start") || !pad.Pressed("btn_select") {
 		Println("frame 5 mismatch")
 		return 1
 	}

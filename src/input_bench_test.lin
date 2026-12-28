@@ -38,7 +38,7 @@ fun BenchFeedKeyEvents10k(b: ^testing.Bench) {
 		i += 1
 	}
 	let state = InputState.New(MakeBenchMap())
-	b.Iter(() => {
+	b.Iter { =>
 		var k: I64 = 0
 		for k < N {
 			state.Feed(events[k])
@@ -46,7 +46,7 @@ fun BenchFeedKeyEvents10k(b: ^testing.Bench) {
 		}
 		state.EndFrame()
 		b.Keep(if state.Down("left") { 1 } else { 0 })
-	})
+	}
 }
 
 @Bench
@@ -58,7 +58,7 @@ fun BenchAxisDeadzone10k(b: ^testing.Bench) {
 		samples.Push(((i % 251) as F64 - 125.0) / 100.0)
 		i += 1
 	}
-	b.Iter(() => {
+	b.Iter { =>
 		var acc: F64 = 0.0
 		var k: I64 = 0
 		for k < N {
@@ -66,14 +66,14 @@ fun BenchAxisDeadzone10k(b: ^testing.Bench) {
 			k += 1
 		}
 		b.Keep(acc)
-	})
+	}
 }
 
 @Bench
 fun BenchEndFrame(b: ^testing.Bench) {
 	let state = InputState.New(MakeBenchMap())
 	let flip = box (0 as I64)
-	b.Iter(() => {
+	b.Iter { =>
 		*flip = 1 - *flip
 		if *flip == 0 {
 			state.Feed(.KeyDown(KEY_SPACE))
@@ -84,7 +84,7 @@ fun BenchEndFrame(b: ^testing.Bench) {
 		}
 		state.EndFrame()
 		b.Keep(state.Wheel().x + state.Wheel().y)
-	})
+	}
 }
 
 @Bench
@@ -93,7 +93,7 @@ fun BenchActionLookup(b: ^testing.Bench) {
 	let state = InputState.New(MakeBenchMap())
 	state.Feed(.KeyDown(KEY_SPACE))
 	state.Feed(.KeyDown(KEY_D))
-	b.Iter(() => {
+	b.Iter { =>
 		var hits: I64 = 0
 		var k: I64 = 0
 		for k < N {
@@ -112,5 +112,5 @@ fun BenchActionLookup(b: ^testing.Bench) {
 			k += 1
 		}
 		b.Keep(hits)
-	})
+	}
 }

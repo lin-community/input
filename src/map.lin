@@ -34,18 +34,24 @@ struct PadBinding {
 fun ValidateActionName(action: String) -> ?InputErrorKind {
 	let bytes = action.Bytes()
 	let n = bytes.Len()
-	if n == 0 { return .Some(.InvalidAction) }
+	if n == 0 {
+		return .Some(.InvalidAction)
+	}
 	var hasNonSpace = false
 	var i = 0
 	for i < n {
 		let b = bytes[i]
-		if b == 0u8 { return .Some(.InvalidAction) }
+		if b == 0u8 {
+			return .Some(.InvalidAction)
+		}
 		if b != 32u8 && b != 9u8 && b != 10u8 && b != 13u8 {
 			hasNonSpace = true
 		}
 		i += 1
 	}
-	if !hasNonSpace { return .Some(.InvalidAction) }
+	if !hasNonSpace {
+		return .Some(.InvalidAction)
+	}
 	.None
 }
 
@@ -134,7 +140,9 @@ def InputMap {
 		var i = 0
 		for i < self.keyBindings.Len() {
 			let b = self.keyBindings[i]
-			if b.actionId == aid && b.key == key { return .Ok(.()) }
+			if b.actionId == aid && b.key == key {
+				return .Ok(.())
+			}
 			i += 1
 		}
 		if self.BindingCount() >= self.maxBindings {
@@ -158,7 +166,9 @@ def InputMap {
 		var i = 0
 		for i < self.padBindings.Len() {
 			let b = self.padBindings[i]
-			if b.actionId == aid && b.pad == pad && b.button == button { return .Ok(.()) }
+			if b.actionId == aid && b.pad == pad && b.button == button {
+				return .Ok(.())
+			}
 			i += 1
 		}
 		if self.BindingCount() >= self.maxBindings {

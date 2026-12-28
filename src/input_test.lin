@@ -4,15 +4,14 @@ import std.testing
 
 fun AbsDiff(a: F64, b: F64) -> F64 {
 	let d = a - b
-	if d < 0.0 {
-		-d
-	} else {
-		d
-	}
+	if d < 0.0 { -d } else { d }
 }
 
 fun AssertNear(t: ^testing.Test, actual: F64, expected: F64, eps: F64, label: String) {
-	t.Assert(AbsDiff(actual, expected) <= eps, label + " expected=" + expected.ToString() + " actual=" + actual.ToString())
+	t.Assert(
+		AbsDiff(actual, expected) <= eps,
+		label + " expected=" + expected.ToString() + " actual=" + actual.ToString(),
+	)
 }
 
 fun AssertBindOk(t: ^testing.Test, res: Unit ! InputError, label: String) {
@@ -397,7 +396,12 @@ fun TestAdversarialValidationAndBounds(t: ^testing.Test) {
 	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ deadzone: inf }), .InvalidConfig, "inf deadzone")
 	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ maxTouches: 0 }), .InvalidConfig, "zero maxTouches")
 	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ maxPads: 2048 }), .InvalidConfig, "huge maxPads")
-	AssertErrKind(t, InputState.NewWithConfig(m, InputConfig{ maxAxesPerPad: 512 }), .InvalidConfig, "huge maxAxesPerPad")
+	AssertErrKind(
+		t,
+		InputState.NewWithConfig(m, InputConfig{ maxAxesPerPad: 512 }),
+		.InvalidConfig,
+		"huge maxAxesPerPad",
+	)
 
 	// Error formatting sanity.
 	let err = InputError.New(.InvalidAction, "bad")

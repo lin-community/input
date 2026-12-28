@@ -164,7 +164,9 @@ pub fun IsFiniteF64(v: F64) -> Bool {
 /// Returns `0.0` for NaN inputs or `deadzone >= 1.0`.
 @NoGC
 pub fun ApplyDeadzone(raw: F64, deadzone: F64) -> F64 {
-	if raw != raw { return 0.0 }
+	if raw != raw {
+		return 0.0
+	}
 	var v = raw
 	if v > 1.0 {
 		v = 1.0
@@ -175,13 +177,13 @@ pub fun ApplyDeadzone(raw: F64, deadzone: F64) -> F64 {
 	if dz != dz || dz < 0.0 {
 		dz = 0.0
 	}
-	if dz >= 1.0 { return 0.0 }
-	let mag = if v < 0.0 { -v } else { v }
-	if mag <= dz { return 0.0 }
-	let scaled = (mag - dz) / (1.0 - dz)
-	if v < 0.0 {
-		-scaled
-	} else {
-		scaled
+	if dz >= 1.0 {
+		return 0.0
 	}
+	let mag = if v < 0.0 { -v } else { v }
+	if mag <= dz {
+		return 0.0
+	}
+	let scaled = (mag - dz) / (1.0 - dz)
+	if v < 0.0 { -scaled } else { scaled }
 }
