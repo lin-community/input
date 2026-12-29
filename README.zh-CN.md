@@ -1,5 +1,7 @@
 # input
 
+[English](README.md) | 简体中文
+
 纯 [Lin](https://github.com/linlang-dev/lin) 零依赖、确定性的输入动作映射状态机，面向游戏与交互式应用，与任何渲染后端解耦。
 
 源码不引入 `std.net`、`std.fs`、`std.time` 或任何 FFI，可直接编译至 Native、`wasm32` 与 `js`。
@@ -21,10 +23,10 @@
 
 ```toml
 [dependencies]
-"lin-community/input" = ">=0.1.0"
+"lin-community/input" = ">=0.1.3"
 ```
 
-需要 Lin `>=0.20.0`。
+需要 Lin `>=0.22.0`。
 
 ## 快速开始
 

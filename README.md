@@ -1,5 +1,7 @@
 # input
 
+English | [简体中文](README.zh-CN.md)
+
 Pure-[Lin](https://github.com/linlang-dev/lin) zero-dependency deterministic input action-mapping state machine for games and interactive applications.
 
 No `std.net`, `std.fs`, `std.time`, or FFI imports — compiles cleanly for Native, `wasm32`, and `js`.
@@ -21,10 +23,10 @@ No `std.net`, `std.fs`, `std.time`, or FFI imports — compiles cleanly for Nati
 
 ```toml
 [dependencies]
-"lin-community/input" = ">=0.1.0"
+"lin-community/input" = ">=0.1.3"
 ```
 
-Requires Lin `>=0.20.0`.
+Requires Lin `>=0.22.0`.
 
 ## Quick Start
 
