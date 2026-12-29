@@ -47,9 +47,6 @@ fun MakeStandardMap(t: ^testing.Test) -> ^InputMap {
 	m
 }
 
-// WORKAROUND(lin): see LIN_ISSUES.md #ISSUE-061 / #ISSUE-063. Keep the 4-worker
-// race test first in the file with independent InputState instances sharing a
-// read-only InputMap.
 @Test
 fun TestConcurrentIndependentInstancesRace(t: ^testing.Test) {
 	let sharedMap = MakeStandardMap(t)
