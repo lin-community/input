@@ -23,7 +23,7 @@ No `std.net`, `std.fs`, `std.time`, or FFI imports — compiles cleanly for Nati
 
 ```toml
 [dependencies]
-"lin-community/input" = ">=0.1.3"
+"lin-community/input" = ">=0.1.5"
 ```
 
 Requires Lin `>=0.22.0`.
@@ -69,14 +69,14 @@ state.Feed(.KeyDown(input.KEY_SPACE))
 
 ## Performance Baselines
 
-Measured with `lin bench . --samples 5 --time 200ms` on `Lin 0.20.2` (`aarch64-macos`, `warmup=50ms`):
+Measured with `lin bench --opt speed --samples 5 --time 200ms .` on `Lin 0.22.0-rc.1` (`aarch64-macos`, `warmup=50ms`):
 
-| Benchmark | Median | +/- | Mean | B/op | allocs/op |
+| Benchmark | `0.1.4` Baseline | `0.1.5` Optimized | Speedup | B/op | allocs/op |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `BenchFeedKeyEvents10k` | 754.7 us | 7.0% | 744.7 us | 0 B | 0 |
-| `BenchAxisDeadzone10k` | 313.8 us | 16.1% | 335.9 us | 0 B | 0 |
-| `BenchEndFrame` | 381.5 ns | 7.0% | 388.6 ns | 0 B | 0 |
-| `BenchActionLookup` | 936.3 us | 20.0% | 1.1 ms | 0 B | 0 |
+| `BenchFeedKeyEvents10k` | 133.1 us | **104.9 us** | **1.27×** | 0 B | 0 |
+| `BenchAxisDeadzone10k` | 52.1 us | **34.4 us** | **1.51×** | 0 B | 0 |
+| `BenchEndFrame` | 63.3 ns | **37.0 ns** | **1.71×** | 0 B | 0 |
+| `BenchActionLookup` | 217.7 us | **76.1 us** | **2.86×** | 0 B | 0 |
 
 ## Known Limitations
 

@@ -156,6 +156,7 @@ def InputConfig {
 
 /// Returns `true` when `v` is neither NaN nor infinite.
 @NoGC
+@Inline
 pub fun IsFiniteF64(v: F64) -> Bool {
 	v == v && v - v == 0.0
 }
@@ -163,27 +164,22 @@ pub fun IsFiniteF64(v: F64) -> Bool {
 /// Clamps `raw` to `[-1.0, 1.0]`, zeros values within `deadzone`, and rescales the remainder to `[0.0, 1.0]` preserving sign.
 /// Returns `0.0` for NaN inputs or `deadzone >= 1.0`.
 @NoGC
+@Inline
 pub fun ApplyDeadzone(raw: F64, deadzone: F64) -> F64 {
-	if raw != raw {
-		return 0.0
-	}
-	var v = raw
-	if v > 1.0 {
-		v = 1.0
-	} else if v < -1.0 {
-		v = -1.0
-	}
 	var dz = deadzone
-	if dz != dz || dz < 0.0 {
+	if !(dz >= 0.0) {
 		dz = 0.0
-	}
-	if dz >= 1.0 {
+	} else if dz >= 1.0 {
 		return 0.0
 	}
-	let mag = if v < 0.0 { -v } else { v }
-	if mag <= dz {
+	let neg = raw < 0.0
+	let mag = if neg { -raw } else { raw }
+	if !(mag > dz) {
 		return 0.0
+	}
+	if mag >= 1.0 {
+		return if neg { -1.0 } else { 1.0 }
 	}
 	let scaled = (mag - dz) / (1.0 - dz)
-	if v < 0.0 { -scaled } else { scaled }
+	if neg { -scaled } else { scaled }
 }
