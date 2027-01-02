@@ -10,12 +10,12 @@ fun HandlePadButtonDownInner(d: ^InputStateInner, pad: I32, button: I32) {
 		return
 	}
 	let pk = PackPadKey(pad, button)
-	if d.padDown.GetOr(pk, false) {
-		return
-	}
-	d.padDown.Set(pk, true)
 	match d.padActions.Get(pk) {
 		.Some(list) => {
+			if d.padDown.GetOr(pk, false) {
+				return
+			}
+			d.padDown.Set(pk, true)
 			var i = 0
 			for i < list.Len() {
 				PressActionInner(d, list[i])
@@ -127,23 +127,29 @@ fun FeedOther(d: ^InputStateInner, ev: InputEvent) {
 		.MouseDown(button) => {
 			if button as U32 < MOUSE_FAST_LIMIT as U32 {
 				d.mouseDownBits = d.mouseDownBits | (1u32 << (button as U32))
-			} else {
+			} else if d.mouseDownExtra.Has(button) || d.mouseDownExtra.Len() < 256 {
 				d.mouseDownExtra.Set(button, true)
 			}
 		}
 		.MouseUp(button) => {
 			if button as U32 < MOUSE_FAST_LIMIT as U32 {
 				d.mouseDownBits = d.mouseDownBits & (U32_ALL_ONES ^ (1u32 << (button as U32)))
-			} else {
+			} else if d.mouseDownExtra.Has(button) {
 				d.mouseDownExtra.Set(button, false)
 			}
 		}
 		.MouseWheel(dx, dy) => {
 			if IsFiniteF64(dx) {
-				d.wheelX += dx
+				let nx = d.wheelX + dx
+				if IsFiniteF64(nx) {
+					d.wheelX = nx
+				}
 			}
 			if IsFiniteF64(dy) {
-				d.wheelY += dy
+				let ny = d.wheelY + dy
+				if IsFiniteF64(ny) {
+					d.wheelY = ny
+				}
 			}
 		}
 		.TouchStart(id, x, y) => {
@@ -251,10 +257,16 @@ def InputState {
 				}
 				.MouseWheel(dx, dy) => {
 					if IsFiniteF64(dx) {
-						d.wheelX += dx
+						let nx = d.wheelX + dx
+						if IsFiniteF64(nx) {
+							d.wheelX = nx
+						}
 					}
 					if IsFiniteF64(dy) {
-						d.wheelY += dy
+						let ny = d.wheelY + dy
+						if IsFiniteF64(ny) {
+							d.wheelY = ny
+						}
 					}
 				}
 				_ => {

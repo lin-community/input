@@ -372,12 +372,12 @@ fun HandleKeyUpMulti(d: ^InputStateInner, ki: I64) {
 }
 
 fun HandleKeyDownExtra(d: ^InputStateInner, key: I32) {
-	if d.keyDownExtra.GetOr(key, false) {
-		return
-	}
-	d.keyDownExtra.Set(key, true)
 	match d.keyActionsExtra.Get(key) {
 		.Some(list) => {
+			if d.keyDownExtra.GetOr(key, false) {
+				return
+			}
+			d.keyDownExtra.Set(key, true)
 			var i = 0
 			for i < list.Len() {
 				PressActionInner(d, list[i])

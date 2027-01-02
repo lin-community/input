@@ -1,0 +1,175 @@
+//! Grade-S edge-transition fuzz, bounded-memory flood DoS, finite-float guards, and `--race` tests for `input`.
+
+@file:When(BuildTarget.IS_TEST)
+
+import std.testing
+import std.sync
+
+@Test
+fun TestWheelOverflowAndNonFiniteGuards(t: ^testing.Test) {
+	let m = InputMap.New()
+	let s = InputState.New(m)
+	let nan = 0.0 / 0.0
+	let posInf = 1.0 / 0.0
+	let negInf = -1.0 / 0.0
+
+	// Wheel accumulation must never overflow into +Inf/-Inf or NaN.
+	s.Feed(.MouseWheel(1.0e308, -1.0e308))
+	s.Feed(.MouseWheel(1.0e308, -1.0e308))
+	s.Feed(.MouseWheel(nan, posInf))
+	s.Feed(.MouseWheel(negInf, nan))
+	let w = s.Wheel()
+	t.Assert(IsFiniteF64(w.x) && IsFiniteF64(w.y), "wheel remains finite under overflow flood")
+	t.Assert(w.x == 1.0e308 && w.y == -1.0e308, "overflowing delta safely ignored")
+
+	// PadAxis boundary fuzz across NaN, Inf, -Inf, deadzone edge, and extremes.
+	let probes: Slice[F64] = [
+		nan, negInf, -1.0e308, -1.0, -0.15, -0.0, 0.0, 0.15, 0.5, 1.0, 1.0e308, posInf,
+	]
+	var i: I64 = 0
+	for i < probes.Len() {
+		s.Feed(.PadAxis(0, PAD_AXIS_LEFT_X, probes[i]))
+		let v = s.PadAxis(0, PAD_AXIS_LEFT_X)
+		t.Assert(IsFiniteF64(v) && v >= -1.0 && v <= 1.0, "PadAxis output always finite in [-1, 1]")
+		i += 1
+	}
+}
+
+@Test
+fun TestBoundedMemoryUnboundFloodChaos(t: ^testing.Test) {
+	let m = InputMap.New()
+	_ = match m.BindKey("ext_fire", 1024) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	_ = match m.BindPadButton("ext_fire", 0, PAD_BUTTON_SOUTH) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	let s = InputState.New(m)
+
+	// Flood 20,000 distinct unbound extended keys, pad buttons, mouse buttons, and touches.
+	var i: I64 = 0
+	for i < 20_000 {
+		let k = (2000 + i) as I32
+		s.Feed(.KeyDown(k))
+		s.Feed(.KeyUp(k))
+		s.Feed(.PadButtonDown((i % 128) as I32, (100 + i) as I32))
+		s.Feed(.PadButtonUp((i % 128) as I32, (100 + i) as I32))
+		s.Feed(.MouseDown((100 + i) as I32))
+		s.Feed(.MouseUp((100 + i) as I32))
+		s.Feed(.TouchStart(i, (i % 800) as F64, (i % 600) as F64))
+		i += 1
+	}
+	t.Equal(s.TouchCount(), DEFAULT_MAX_TOUCHES, "touches strictly bounded by maxTouches")
+	t.Assert(!s.Down("ext_fire"), "unbound flood must not trigger bound actions")
+
+	// Bound extended key still works cleanly after flood.
+	s.Feed(.KeyDown(1024))
+	t.Assert(s.Down("ext_fire") && s.Pressed("ext_fire"), "bound extended key still fires")
+	s.EndFrame()
+	s.Feed(.KeyUp(1024))
+	t.Assert(!s.Down("ext_fire") && s.Released("ext_fire"), "bound extended key releases cleanly")
+}
+
+@Test
+fun TestDeterministicEdgeTransitionFuzz(t: ^testing.Test) {
+	let m = InputMap.New()
+	_ = match m.BindKey("left", KEY_A) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	_ = match m.BindKey("left", KEY_LEFT) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	_ = match m.BindKey("right", KEY_D) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	_ = match m.BindKey("jump", KEY_SPACE) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	let s = InputState.New(m)
+
+	var rng: U64 = 0x9E3779B97F4A7C15u64
+	var step: I64 = 0
+	for step < 4000 {
+		rng = rng * 6364136223846793005u64 + 1442695040888963407u64
+		let op = ((rng >> 32u64) % 10u64) as I64
+		if op == 0 {
+			s.Feed(.KeyDown(KEY_A))
+		} else if op == 1 {
+			s.Feed(.KeyUp(KEY_A))
+		} else if op == 2 {
+			s.Feed(.KeyDown(KEY_LEFT))
+		} else if op == 3 {
+			s.Feed(.KeyUp(KEY_LEFT))
+		} else if op == 4 {
+			s.Feed(.KeyDown(KEY_D))
+		} else if op == 5 {
+			s.Feed(.KeyUp(KEY_D))
+		} else if op == 6 {
+			s.Feed(.KeyDown(KEY_SPACE))
+		} else if op == 7 {
+			s.Feed(.KeyUp(KEY_SPACE))
+		} else if op == 8 {
+			let ax = s.Axis("left", "right")
+			t.Assert(ax == -1.0 || ax == 0.0 || ax == 1.0, "Axis always in {-1, 0, 1}")
+		} else {
+			s.EndFrame()
+			t.Assert(!s.Pressed("jump") && !s.Released("jump"), "EndFrame clears edge flags")
+		}
+		step += 1
+	}
+}
+
+@When(BuildTarget.HAS_THREADS)
+@Test
+fun TestConcurrentSharedInputMapRace(t: ^testing.Test) {
+	let sharedMap = InputMap.New()
+	_ = match sharedMap.BindKey("jump", KEY_SPACE) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	_ = match sharedMap.BindKey("fire", KEY_F) {
+		.Ok(_) => .()
+		.Err(e) => panic e.ToString()
+	}
+	let wg = sync.WaitGroup.New()
+	let okCount = Mutex[I64].New(0)
+	var w: I64 = 0
+	for w < 4 {
+		wg.Add(1)
+		_ = spawn {
+			let st = InputState.New(sharedMap)
+			var ok = true
+			var k: I64 = 0
+			for k < 250 {
+				st.Feed(.KeyDown(KEY_SPACE))
+				if !st.Pressed("jump") || !st.Down("jump") {
+					ok = false
+				}
+				st.EndFrame()
+				st.Feed(.KeyUp(KEY_SPACE))
+				if !st.Released("jump") || st.Down("jump") {
+					ok = false
+				}
+				st.EndFrame()
+				k += 1
+			}
+			if ok {
+				okCount.With { c =>
+					*c = *c + 1
+					.()
+				}
+			}
+			wg.Done()
+		}
+		w += 1
+	}
+	wg.Wait()
+	let passed = okCount.With { c => *c }
+	t.Equal(passed, 4)
+}

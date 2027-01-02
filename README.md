@@ -69,14 +69,14 @@ state.Feed(.KeyDown(input.KEY_SPACE))
 
 ## Performance Baselines
 
-Measured with `lin bench --opt speed --samples 5 --time 200ms .` on `Lin 0.22.0-rc.1` (`aarch64-macos`, `warmup=50ms`):
+Measured with `lin bench --opt speed --samples 3 --time 150ms .` on `Lin 0.22.0` (`aarch64-macos`, `v0.1.8`, `0 unsafe`, `0 FFI`):
 
-| Benchmark | `0.1.4` Baseline | `0.1.5` Optimized | Speedup | B/op | allocs/op |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `BenchFeedKeyEvents10k` | 133.1 us | **104.9 us** | **1.27×** | 0 B | 0 |
-| `BenchAxisDeadzone10k` | 52.1 us | **34.4 us** | **1.51×** | 0 B | 0 |
-| `BenchEndFrame` | 63.3 ns | **37.0 ns** | **1.71×** | 0 B | 0 |
-| `BenchActionLookup` | 217.7 us | **76.1 us** | **2.86×** | 0 B | 0 |
+| Benchmark | Median | Mean | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| `BenchFeedKeyEvents10k` | `109.8 us` | `109.3 us` | `0 B` | `0` |
+| `BenchAxisDeadzone10k` | `30.1 us` | `30.3 us` | `0 B` | `0` |
+| `BenchEndFrame` | `40.3 ns` | `40.3 ns` | `0 B` | `0` |
+| `BenchActionLookup` | `80.3 us` | `80.4 us` | `0 B` | `0` |
 
 ## Known Limitations
 

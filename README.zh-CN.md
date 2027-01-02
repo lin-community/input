@@ -69,14 +69,14 @@ state.Feed(.KeyDown(input.KEY_SPACE))
 
 ## 性能基准（Performance Baselines）
 
-测试环境：`Lin 0.22.0-rc.1`（`aarch64-macos`），命令：`lin bench --opt speed --samples 5 --time 200ms .`（`warmup=50ms`）：
+测试环境：`Lin 0.22.0`（`aarch64-macos`，`v0.1.8`，`0 unsafe`，`0 FFI`），命令：`lin bench --opt speed --samples 3 --time 150ms .`：
 
-| 基准项 | `0.1.4` 基线 | `0.1.5` 优化后 | 加速比 | B/op | allocs/op |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `BenchFeedKeyEvents10k` | 133.1 us | **104.9 us** | **1.27×** | 0 B | 0 |
-| `BenchAxisDeadzone10k` | 52.1 us | **34.4 us** | **1.51×** | 0 B | 0 |
-| `BenchEndFrame` | 63.3 ns | **37.0 ns** | **1.71×** | 0 B | 0 |
-| `BenchActionLookup` | 217.7 us | **76.1 us** | **2.86×** | 0 B | 0 |
+| 基准项 | 中位数 | 均值 | B/op | allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| `BenchFeedKeyEvents10k` | `109.8 us` | `109.3 us` | `0 B` | `0` |
+| `BenchAxisDeadzone10k` | `30.1 us` | `30.3 us` | `0 B` | `0` |
+| `BenchEndFrame` | `40.3 ns` | `40.3 ns` | `0 B` | `0` |
+| `BenchActionLookup` | `80.3 us` | `80.4 us` | `0 B` | `0` |
 
 ## 已知限制（Known Limitations）
 
