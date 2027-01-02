@@ -23,7 +23,7 @@
 
 ```toml
 [dependencies]
-"lin-community/input" = ">=0.1.5"
+"lin-community/input" = ">=0.1.7"
 ```
 
 需要 Lin `>=0.22.0`。

@@ -23,7 +23,7 @@ No `std.net`, `std.fs`, `std.time`, or FFI imports — compiles cleanly for Nati
 
 ```toml
 [dependencies]
-"lin-community/input" = ">=0.1.5"
+"lin-community/input" = ">=0.1.7"
 ```
 
 Requires Lin `>=0.22.0`.

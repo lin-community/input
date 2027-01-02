@@ -1,0 +1,422 @@
+//! Internal snapshot state, lookup tables, and key/gamepad transition helpers.
+
+const KEY_FAST_LIMIT: I64 = 512
+const MOUSE_FAST_LIMIT: I64 = 16
+const ACTION_FAST_BITS: I64 = 64
+const U64_ALL_ONES: U64 = 18446744073709551615u64
+const U32_ALL_ONES: U32 = 4294967295u32
+
+struct TouchPoint {
+	id: I64
+	x: F64
+	y: F64
+}
+
+@Inline
+@NoGC
+fun FastActionHash(s: String) -> I64 {
+	let b = s.Bytes()
+	let n = b.Len()
+	if n == 0 {
+		return 0
+	}
+	let h0 = n as U64 * 11400714819323198485u64
+	let mix = (b[0] as U64) | ((b[n >> 1] as U64) << 8u64) | ((b[n - 1] as U64) << 16u64)
+	let h1 = mix * 13787848793156543929u64
+	let h = h0 ^ h1
+	(h ^ (h >> 32u64)) as I64
+}
+
+struct InputStateInner {
+	// Flat open-addressed action-name lookup table (load factor <= 25%).
+	actionHashMask: I64
+	actionSlotName: List[String]
+	actionSlotId: List[I64]
+	actionDownCount: List[I64]
+	// Bitsets for actions 0..63 (O(1) single-instruction Down/Pressed/Released & EndFrame).
+	actionDownBits: U64
+	actionPressedBits: U64
+	actionReleasedBits: U64
+	// Overflow edge arrays & dirty lists for actions >= 64.
+	actionPressed: List[Bool]
+	actionReleased: List[Bool]
+	dirtyPressed: List[I64]
+	dirtyReleased: List[I64]
+	// Fast direct-index key lookup for keys 0..KEY_FAST_LIMIT-1.
+	// keySingleAction[ki]: -1 unbound, >= 0 single action id, -2 multi-action CSR fallback.
+	keySingleAction: List[I64]
+	keyStart: List[I64]
+	keyCount: List[I64]
+	keyActions: List[I64]
+	keyDownFast: List[Bool]
+	// Fallback lookup for extended or negative key codes.
+	keyActionsExtra: Map[I32, List[I64]]
+	keyDownExtra: Map[I32, Bool]
+	// Gamepad button lookup packed as pad * PAD_KEY_STRIDE + button.
+	padActions: Map[I64, List[I64]]
+	padDown: Map[I64, Bool]
+	// Mouse state.
+	mouseX: F64
+	mouseY: F64
+	wheelX: F64
+	wheelY: F64
+	mouseDownBits: U32
+	mouseDownExtra: Map[I32, Bool]
+	// Multi-touch contacts (bounded flat list, swap-remove on TouchEnd).
+	touches: List[TouchPoint]
+	maxTouches: I64
+	// Gamepad analog axes (flat pad * maxAxesPerPad + axis).
+	padAxes: List[F64]
+	maxPads: I64
+	maxAxesPerPad: I64
+	deadzone: F64
+	invOneMinusDeadzone: F64
+}
+
+fun ValidateConfig(config: InputConfig) -> ?InputErrorKind {
+	if !IsFiniteF64(config.deadzone) || config.deadzone < 0.0 || config.deadzone >= 1.0 {
+		return .Some(.InvalidConfig)
+	}
+	if config.maxTouches <= 0 || config.maxPads <= 0 || config.maxAxesPerPad <= 0 {
+		return .Some(.InvalidConfig)
+	}
+	// Guard against pad * maxAxesPerPad overflow or unreasonable pre-allocation.
+	if config.maxPads > 1024 || config.maxAxesPerPad > 256 {
+		return .Some(.InvalidConfig)
+	}
+	.None
+}
+
+fun BuildInputState(map: ^InputMap, config: InputConfig) -> ^InputState {
+	let nActions = map.actionNames.Len()
+	var actionHashMask: I64 = -1
+	var actionSlotName: List[String] = []
+	var actionSlotId: List[I64] = []
+	var i: I64 = 0
+	if nActions > 0 {
+		var cap: I64 = 16
+		let target = nActions * 4
+		for cap < target {
+			cap = cap << 1
+		}
+		actionHashMask = cap - 1
+		actionSlotName = List[String].WithCapacity(cap)
+		actionSlotId = List[I64].WithCapacity(cap)
+		i = 0
+		for i < cap {
+			actionSlotName.Push("")
+			actionSlotId.Push(-1)
+			i += 1
+		}
+		i = 0
+		for i < nActions {
+			let name = map.actionNames[i]
+			var slot = FastActionHash(name) & actionHashMask
+			for actionSlotId[slot] >= 0 {
+				slot = slot + 1 & actionHashMask
+			}
+			actionSlotName[slot] = name
+			actionSlotId[slot] = i
+			i += 1
+		}
+	}
+
+	let actionDownCount: List[I64] = List[I64].WithCapacity(nActions)
+	let overflowCap = if nActions > ACTION_FAST_BITS {
+		nActions
+	} else {
+		0
+	}
+	let actionPressed: List[Bool] = List[Bool].WithCapacity(overflowCap)
+	let actionReleased: List[Bool] = List[Bool].WithCapacity(overflowCap)
+	i = 0
+	for i < nActions {
+		actionDownCount.Push(0)
+		i += 1
+	}
+	i = 0
+	for i < overflowCap {
+		actionPressed.Push(false)
+		actionReleased.Push(false)
+		i += 1
+	}
+
+	// Build direct CSR table + single-action fast path for keys in [0, KEY_FAST_LIMIT).
+	let keyCount: List[I64] = List[I64].WithCapacity(KEY_FAST_LIMIT)
+	let keyStart: List[I64] = List[I64].WithCapacity(KEY_FAST_LIMIT)
+	let keySingleAction: List[I64] = List[I64].WithCapacity(KEY_FAST_LIMIT)
+	let keyDownFast: List[Bool] = List[Bool].WithCapacity(KEY_FAST_LIMIT)
+	i = 0
+	for i < KEY_FAST_LIMIT {
+		keyCount.Push(0)
+		keyStart.Push(0)
+		keySingleAction.Push(-1)
+		keyDownFast.Push(false)
+		i += 1
+	}
+
+	let keyActionsExtra: Map[I32, List[I64]] = Map[I32, List[I64]].New()
+	var fastTotal: I64 = 0
+	i = 0
+	for i < map.keyBindings.Len() {
+		let kb = map.keyBindings[i]
+		if kb.key >= 0 && kb.key as I64 < KEY_FAST_LIMIT {
+			let ki = kb.key as I64
+			keyCount[ki] += 1
+			fastTotal += 1
+		} else {
+			match keyActionsExtra.Get(kb.key) {
+				.Some(list) => {
+					list.Push(kb.actionId)
+				}
+				.None => {
+					let list: List[I64] = [kb.actionId]
+					keyActionsExtra.Set(kb.key, list)
+				}
+			}
+		}
+		i += 1
+	}
+
+	var offset: I64 = 0
+	i = 0
+	for i < KEY_FAST_LIMIT {
+		keyStart[i] = offset
+		offset += keyCount[i]
+		i += 1
+	}
+
+	let keyActions: List[I64] = List[I64].WithCapacity(fastTotal)
+	let cursor: List[I64] = List[I64].WithCapacity(KEY_FAST_LIMIT)
+	i = 0
+	for i < fastTotal {
+		keyActions.Push(0)
+		i += 1
+	}
+	i = 0
+	for i < KEY_FAST_LIMIT {
+		cursor.Push(keyStart[i])
+		i += 1
+	}
+	i = 0
+	for i < map.keyBindings.Len() {
+		let kb = map.keyBindings[i]
+		if kb.key >= 0 && kb.key as I64 < KEY_FAST_LIMIT {
+			let ki = kb.key as I64
+			let pos = cursor[ki]
+			keyActions[pos] = kb.actionId
+			cursor[ki] = pos + 1
+		}
+		i += 1
+	}
+	i = 0
+	for i < KEY_FAST_LIMIT {
+		let cnt = keyCount[i]
+		if cnt == 1 {
+			keySingleAction[i] = keyActions[keyStart[i]]
+		} else if cnt > 1 {
+			keySingleAction[i] = -2
+		}
+		i += 1
+	}
+
+	let padActions: Map[I64, List[I64]] = Map[I64, List[I64]].New()
+	i = 0
+	for i < map.padBindings.Len() {
+		let pb = map.padBindings[i]
+		let pk = PackPadKey(pb.pad, pb.button)
+		match padActions.Get(pk) {
+			.Some(list) => {
+				list.Push(pb.actionId)
+			}
+			.None => {
+				let list: List[I64] = [pb.actionId]
+				padActions.Set(pk, list)
+			}
+		}
+		i += 1
+	}
+
+	let axisTotal = config.maxPads * config.maxAxesPerPad
+	let padAxes: List[F64] = List[F64].WithCapacity(axisTotal)
+	i = 0
+	for i < axisTotal {
+		padAxes.Push(0.0)
+		i += 1
+	}
+
+	let inner = box InputStateInner{
+		actionHashMask: actionHashMask
+		actionSlotName: actionSlotName
+		actionSlotId: actionSlotId
+		actionDownCount: actionDownCount
+		actionDownBits: 0u64
+		actionPressedBits: 0u64
+		actionReleasedBits: 0u64
+		actionPressed: actionPressed
+		actionReleased: actionReleased
+		dirtyPressed: []
+		dirtyReleased: []
+		keySingleAction: keySingleAction
+		keyStart: keyStart
+		keyCount: keyCount
+		keyActions: keyActions
+		keyDownFast: keyDownFast
+		keyActionsExtra: keyActionsExtra
+		keyDownExtra: Map[I32, Bool].New()
+		padActions: padActions
+		padDown: Map[I64, Bool].New()
+		mouseX: 0.0
+		mouseY: 0.0
+		wheelX: 0.0
+		wheelY: 0.0
+		mouseDownBits: 0u32
+		mouseDownExtra: Map[I32, Bool].New()
+		touches: []
+		maxTouches: config.maxTouches
+		padAxes: padAxes
+		maxPads: config.maxPads
+		maxAxesPerPad: config.maxAxesPerPad
+		deadzone: config.deadzone
+		invOneMinusDeadzone: 1.0 / (1.0 - config.deadzone)
+	}
+	box InputState{ inner: .Some(inner) }
+}
+
+@Inline
+fun LookupActionIdInner(d: ^InputStateInner, action: String) -> I64 {
+	let mask = d.actionHashMask
+	if mask < 0 {
+		return -1
+	}
+	var slot = FastActionHash(action) & mask
+	for {
+		let aid = d.actionSlotId[slot]
+		if aid < 0 {
+			return -1
+		}
+		if d.actionSlotName[slot] == action {
+			return aid
+		}
+		slot = slot + 1 & mask
+	}
+	-1
+}
+
+fun PressActionOverflow(d: ^InputStateInner, aid: I64) {
+	if !d.actionPressed[aid] {
+		d.actionPressed[aid] = true
+		d.dirtyPressed.Push(aid)
+	}
+}
+
+fun ReleaseActionOverflow(d: ^InputStateInner, aid: I64) {
+	if !d.actionReleased[aid] {
+		d.actionReleased[aid] = true
+		d.dirtyReleased.Push(aid)
+	}
+}
+
+@Inline
+fun PressActionInner(d: ^InputStateInner, aid: I64) {
+	let prev = d.actionDownCount[aid]
+	d.actionDownCount[aid] = prev + 1
+	if prev == 0 {
+		if aid < ACTION_FAST_BITS {
+			let bit = 1u64 << (aid as U64)
+			d.actionDownBits = d.actionDownBits | bit
+			d.actionPressedBits = d.actionPressedBits | bit
+		} else {
+			PressActionOverflow(d, aid)
+		}
+	}
+}
+
+@Inline
+fun ReleaseActionInner(d: ^InputStateInner, aid: I64) {
+	let prev = d.actionDownCount[aid]
+	if prev <= 0 {
+		return
+	}
+	let next = prev - 1
+	d.actionDownCount[aid] = next
+	if next == 0 {
+		if aid < ACTION_FAST_BITS {
+			let bit = 1u64 << (aid as U64)
+			d.actionDownBits = d.actionDownBits & (U64_ALL_ONES ^ bit)
+			d.actionReleasedBits = d.actionReleasedBits | bit
+		} else {
+			ReleaseActionOverflow(d, aid)
+		}
+	}
+}
+
+fun HandleKeyDownMulti(d: ^InputStateInner, ki: I64) {
+	let start = d.keyStart[ki]
+	let end = start + d.keyCount[ki]
+	var i = start
+	for i < end {
+		PressActionInner(d, d.keyActions[i])
+		i += 1
+	}
+}
+
+fun HandleKeyUpMulti(d: ^InputStateInner, ki: I64) {
+	let start = d.keyStart[ki]
+	let end = start + d.keyCount[ki]
+	var i = start
+	for i < end {
+		ReleaseActionInner(d, d.keyActions[i])
+		i += 1
+	}
+}
+
+fun HandleKeyDownExtra(d: ^InputStateInner, key: I32) {
+	if d.keyDownExtra.GetOr(key, false) {
+		return
+	}
+	d.keyDownExtra.Set(key, true)
+	match d.keyActionsExtra.Get(key) {
+		.Some(list) => {
+			var i = 0
+			for i < list.Len() {
+				PressActionInner(d, list[i])
+				i += 1
+			}
+		}
+		.None => {}
+	}
+}
+
+fun HandleKeyUpExtra(d: ^InputStateInner, key: I32) {
+	if !d.keyDownExtra.GetOr(key, false) {
+		return
+	}
+	d.keyDownExtra.Set(key, false)
+	match d.keyActionsExtra.Get(key) {
+		.Some(list) => {
+			var i = 0
+			for i < list.Len() {
+				ReleaseActionInner(d, list[i])
+				i += 1
+			}
+		}
+		.None => {}
+	}
+}
+
+fun FeedKeyDownSlow(d: ^InputStateInner, ki: I64, single: I64) {
+	if single >= 0 {
+		PressActionInner(d, single)
+	} else {
+		HandleKeyDownMulti(d, ki)
+	}
+}
+
+fun FeedKeyUpSlow(d: ^InputStateInner, ki: I64, single: I64) {
+	if single >= 0 {
+		ReleaseActionInner(d, single)
+	} else {
+		HandleKeyUpMulti(d, ki)
+	}
+}
